@@ -1,5 +1,4 @@
-
-15:26:38 [EROR] (cssharp:Core) Error invoking callback
+15:37:55 [EROR] (cssharp:Core) Error invoking callback
 System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.
  ---> System.NullReferenceException: Object reference not set to an instance of an object.
    at CounterStrikeSharp.API.Core.Plugin.Host.PluginContextQueryHandler.<>c__DisplayClass5_0.<FindPluginByModulePath>b__0(PluginContext x) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/Plugin/Host/PluginContextQueryHandler.cs:line 31
