@@ -1,0 +1,11 @@
+{
+  "ParticlePath": "particles/nox/snowfall_far.vpcf",
+  "LocalParticlePath": "particles/nox/snowfall_far.vpcf",
+  "GlobalParticlePath": "particles/nox/snowfall_far.vpcf",
+  "DefaultMode": "Local",
+  "BaseDensity": 1.0,
+  "PositionUpdateInterval": 0.25,
+  "LocalHeightOffset": 96.0,
+  "GlobalHeightOffset": 256.0,
+  "DatabaseFile": "rezsnow.sqlite"
+}
