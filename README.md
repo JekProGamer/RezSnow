@@ -1,54 +1,16 @@
-# RezSnow
 
-Персональный снег для Counter-Strike 2 на CounterStrikeSharp.
-
-- **Автор:** mentflashka
-- **Целевая платформа:** .NET 10 (net10.0)
-- **Фреймворк:** CounterStrikeSharp
-- **Хранилище настроек:** SQLite
-- **Команда меню:** !snow
-
-## Статус разработки
-
-Проект находится на этапе начальной реализации. Сборка и проверка на игровом сервере ещё не выполнялись.
-
-## Принцип персонализации
-
-Для каждого игрока создаётся собственная сущность info_particle_system. В обработчике CounterStrikeSharp Listeners.CheckTransmit сущность исключается из списка передаваемых сущностей для всех клиентов, кроме владельца эффекта. Это штатный механизм CSS для управления видимостью сущностей по получателю.
-
-Важно: проверка видимости должна выполняться для каждого сетевого снимка. Нельзя создавать одну общую частицу и считать её персональной только потому, что она привязана к игроку.
-
-## Частицы и ресурсы
-
-Плагин использует готовые VPCF-ресурсы. Он не генерирует снежинки самостоятельно. Путь из конфига должен указывать на реально существующий и доступный клиентам ресурс. Если частица находится в пользовательском addon, сервер должен корректно смонтировать и раздать этот addon игрокам.
-
-Путь particles/nox/snowfall_far.vpcf — начальное значение-пример, а не подтверждённый встроенный ресурс CS2. Его наличие на сервере и клиентах нужно проверить отдельно.
-
-## Плотность
-
-У CParticleSystem нет универсального свойства particles_multiplier, которое гарантированно меняет плотность любой VPCF. Плотность можно менять только если конкретная VPCF заранее предусматривает управляющий control point/параметр либо если используется отдельный вариант эффекта. Поэтому команда плотности не должна имитировать изменение эффекта, пока не подтверждён контракт выбранной VPCF.
-
-## Режимы
-
-- **Вокруг игрока:** персональная частица располагается рядом с игроком и обновляет позицию при его перемещении.
-- **Глобальный снег:** отдельная для игрока частица располагается/обновляется как глобальный эффект. Она всё равно передаётся только этому игроку. Реальный радиус покрытия определяется самой VPCF, а не названием режима.
-- **Отключить:** личная сущность удаляется и предпочтение сохраняется.
-
-Для корректного различия локального и глобального режима могут потребоваться две VPCF с разным радиусом/поведением. Один и тот же файл не приобретает глобальный радиус автоматически.
-
-## Сборка
-
-Требуется .NET 10 SDK:
-
-    dotnet restore
-    dotnet build -c Release
-
-Результат сборки будет находиться в bin/Release/net10.0/.
-
-## Установка
-
-После завершения реализации папка плагина будет размещаться в:
-
-    game/csgo/addons/counterstrikesharp/plugins/RezSnow/
-
-Конфигурация и база данных будут создаваться в каталоге данных плагина.
+14:58:53 [EROR] (cssharp:Core) Error invoking callback
+System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.
+ ---> System.NullReferenceException: Object reference not set to an instance of an object.
+   at CounterStrikeSharp.API.Core.Plugin.Host.PluginContextQueryHandler.<>c__DisplayClass6_0.<FindPluginByIdOrName>b__0(PluginContext x) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/Plugin/Host/PluginContextQueryHandler.cs:line 36
+   at System.Linq.Enumerable.TryGetFirst[TSource](IEnumerable`1 source, Func`2 predicate, Boolean& found)
+   at System.Linq.Enumerable.FirstOrDefault[TSource](IEnumerable`1 source, Func`2 predicate)
+   at CounterStrikeSharp.API.Core.Plugin.Host.PluginContextQueryHandler.FindPluginByIdOrName(String query) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/Plugin/Host/PluginContextQueryHandler.cs:line 36
+   at CounterStrikeSharp.API.Core.Application.OnCSSPluginCommand(CCSPlayerController caller, CommandInfo info) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/Application.cs:line 264
+   at CounterStrikeSharp.API.Core.Commands.CommandManager.HandleCommandInternal(Int32 playerSlot, IntPtr commandInfo) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/Commands/CommandManager.cs:line 165
+   at InvokeStub_Action`2.Invoke(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+   --- End of inner exception stack trace ---
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+   at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+   at CounterStrikeSharp.API.Core.FunctionReference.<CreateWrappedCallback>b__18_0(fxScriptContext* context) in /home/runner/work/CounterStrikeSharp/CounterStrikeSharp/managed/CounterStrikeSharp.API/Core/FunctionReference.cs:line 101
