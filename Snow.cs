@@ -6,6 +6,7 @@ using CounterStrikeSharp.API.Modules.Menu;
 using CounterStrikeSharp.API.Modules.Timers;
 using CounterStrikeSharp.API.Modules.Utils;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace Snow;
 
@@ -36,8 +37,8 @@ public sealed class SnowPlugin : BasePlugin
 
         RegisterListener<Listeners.OnClientAuthorized>((slot, steamId) =>
         {
-            if (steamId != 0)
-                GetPreferences(steamId);
+            if (steamId.SteamId64 != 0)
+                GetPreferences(steamId.SteamId64);
         });
 
         RegisterListener<Listeners.CheckTransmit>(OnCheckTransmit);
@@ -265,6 +266,9 @@ public sealed class SnowPlugin : BasePlugin
             }
 
             var origin = pawn.AbsOrigin;
+            if (origin is null)
+                continue;
+
             entry.Entity.Teleport(
                 new Vector(origin.X, origin.Y, origin.Z + heightOffset),
                 null,
