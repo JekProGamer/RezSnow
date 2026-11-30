@@ -1,0 +1,56 @@
+# Workshop content for Snow
+
+The Snow plugin creates the particle entity on the server, but the particle resource must also be mounted by the server and delivered to connecting clients. A working `.vpcf` path in `config.json` alone does not distribute the asset.
+
+## Particle used by the reference implementation
+
+The default configuration points to:
+
+```text
+particles/kolka/snow_more_snow.vpcf
+```
+
+The Pisex source repository contains the compiled particle file:
+
+```text
+particles/kolka/snow_more_snow.vpcf_c
+```
+
+That file is a resource, not a ready-to-install Workshop addon. Before publishing or redistributing it, verify that you have permission to use the particle and any dependencies it references. Inspect the particle in Source 2 Viewer and include its required dependent materials/textures/other resources in the addon. Do not assume the single compiled particle file is sufficient.
+
+## Create and mount your own Workshop addon
+
+1. Prepare a CS2 Workshop addon containing the particle resource at the matching path `particles/kolka/snow_more_snow.vpcf_c` and all required dependencies.
+2. Build and publish the addon using the CS2 Workshop tools. Copy its numeric Workshop item ID.
+3. Install and enable **MultiAddonManager** (a MetaMod plugin) on the dedicated server.
+4. Open `game/csgo/cfg/multiaddonmanager/multiaddonmanager.cfg`.
+5. Add the new ID to `mm_extra_addons`. Preserve any existing IDs and separate IDs with commas, for example:
+
+   ```text
+   mm_extra_addons "EXISTING_ID,NEW_SNOW_ADDON_ID"
+   ```
+
+6. Fully restart the server after changing the mounted addon list. If the addon was already mounted and its contents changed, change/reload the map as required by the server's addon manager.
+7. Connect with a client that has not previously downloaded the addon and verify the snow effect. Test with two players: each should see only their own personal effect under the current per-player transmit policy.
+
+## Server configuration
+
+In the Snow plugin's `config.json`, keep the path aligned with the Workshop content:
+
+```json
+{
+  "LocalParticlePath": "particles/kolka/snow_more_snow.vpcf",
+  "GlobalParticlePath": "particles/kolka/snow_more_snow.vpcf"
+}
+```
+
+The Workshop item ID is intentionally not hard-coded here: the source repository does not publish a verified Workshop ID for this particle addon. Use the ID of the addon you own or are authorized to mount.
+
+## Troubleshooting
+
+- Check `meta list` and confirm MultiAddonManager is loaded.
+- Check the active value of `mm_extra_addons` in the server console.
+- Check `mm_print_searchpaths` to confirm the addon is mounted.
+- Confirm the compiled resource and all dependencies are present in the Workshop addon.
+- Confirm the path in `config.json` matches the resource path exactly (without the `_c` suffix).
+- Test with a fresh client or clear stale Workshop download state before concluding delivery works.
