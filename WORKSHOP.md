@@ -10,17 +10,19 @@ The default configuration points to:
 particles/kolka/snow_more_snow.vpcf
 ```
 
-The Pisex source repository contains the compiled particle file:
+The Pisex source repository contains one compiled particle file at:
 
 ```text
 particles/kolka/snow_more_snow.vpcf_c
 ```
 
-That file is a resource, not a ready-to-install Workshop addon. Before publishing or redistributing it, verify that you have permission to use the particle and any dependencies it references. Inspect the particle in Source 2 Viewer and include its required dependent materials/textures/other resources in the addon. Do not assume the single compiled particle file is sufficient.
+It is 3,036 bytes (upstream Git blob SHA: `2861c0f25a5dbc22212397d84e82f03721081bfd`). This is a resource file, not a ready-to-install Workshop addon. The upstream repository does not provide a license granting redistribution, so this repository records the asset's provenance and expected path but does not copy the binary. Obtain permission from the upstream author before redistributing it, or choose an asset that you are authorized to publish.
+
+See [workshop/particles/kolka/README.md](workshop/particles/kolka/README.md) for the exact upstream file reference. Inspect the particle in Source 2 Viewer and include its required dependent materials/textures/other resources in the addon. Do not assume the single compiled particle file is sufficient.
 
 ## Create and mount your own Workshop addon
 
-1. Prepare a CS2 Workshop addon containing the particle resource at the matching path `particles/kolka/snow_more_snow.vpcf_c` and all required dependencies.
+1. Obtain an authorized copy of the particle resource and prepare a CS2 Workshop addon containing it at the matching path `particles/kolka/snow_more_snow.vpcf_c`, plus all required dependencies.
 2. Build and publish the addon using the CS2 Workshop tools. Copy its numeric Workshop item ID.
 3. Install and enable **MultiAddonManager** (a MetaMod plugin) on the dedicated server.
 4. Open `game/csgo/cfg/multiaddonmanager/multiaddonmanager.cfg`.
