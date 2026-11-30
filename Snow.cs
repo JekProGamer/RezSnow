@@ -21,7 +21,7 @@ public sealed class SnowPlugin : BasePlugin
     private string _databasePath = string.Empty;
 
     public override string ModuleName => "Snow";
-    public override string ModuleVersion => "0.2.0";
+    public override string ModuleVersion => "0.2.1";
     public override string ModuleAuthor => "mentflashka";
     public override string ModuleDescription => "Персональные снежные эффекты для CS2";
 
@@ -46,6 +46,7 @@ public sealed class SnowPlugin : BasePlugin
             UpdateParticles, TimerFlags.REPEAT);
 
         Logger.LogInformation("[Snow] Загружен. HotReload: {HotReload}", hotReload);
+        Logger.LogInformation("[Snow] Для отображения пользовательского эффекта клиентам требуется Workshop-аддон с ресурсами Particle.");
     }
 
     public override void Unload(bool hotReload)
@@ -222,12 +223,9 @@ public sealed class SnowPlugin : BasePlugin
     {
         var preferences = GetPreferences(player.SteamID);
         if (!preferences.Enabled)
-        {
             RemoveParticle(player.SteamID);
-            return;
-        }
 
-        // Particle creation/update is performed by the repeating server timer.
+        // Enabled effects are created by the repeating timer once the player's pawn is available.
     }
 
     private void UpdateParticles()
@@ -247,50 +245,55 @@ public sealed class SnowPlugin : BasePlugin
             if (pawn is null || !pawn.IsValid)
                 continue;
 
+            var origin = pawn.AbsOrigin;
+            if (origin is null)
+                continue;
+
             activeSteamIds.Add(player.SteamID);
 
             var isGlobal = preferences.Mode == SnowMode.Global;
             var particlePath = isGlobal ? _config.GlobalParticlePath : _config.LocalParticlePath;
             var heightOffset = isGlobal ? _config.GlobalHeightOffset : _config.LocalHeightOffset;
+            var pawnHandle = pawn.EntityHandle.Raw;
 
             if (!_particles.TryGetValue(player.SteamID, out var entry) ||
                 !entry.Entity.IsValid ||
-                !string.Equals(entry.Path, particlePath, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(entry.Path, particlePath, StringComparison.OrdinalIgnoreCase) ||
+                entry.HeightOffset != heightOffset ||
+                entry.ParentPawnHandle != pawnHandle)
             {
                 RemoveParticle(player.SteamID);
-                entry = CreateParticle(player.SteamID, particlePath);
+                entry = CreateParticle(player.SteamID, pawn, particlePath, heightOffset);
                 if (entry is null)
                     continue;
 
                 _particles[player.SteamID] = entry;
             }
-
-            var origin = pawn.AbsOrigin;
-            if (origin is null)
-                continue;
-
-            entry.Entity.Teleport(
-                new Vector(origin.X, origin.Y, origin.Z + heightOffset),
-                null,
-                null);
         }
 
         foreach (var steamId in _particles.Keys.Where(id => !activeSteamIds.Contains(id)).ToArray())
         {
-            // Keep an enabled player's particle while they are temporarily between spawn states.
             var player = Utilities.GetPlayerFromSteamId64(steamId);
             if (player is null || !player.IsValid || !GetPreferences(steamId).Enabled)
                 RemoveParticle(steamId);
         }
     }
 
-    private ParticleEntry? CreateParticle(ulong ownerSteamId, string particlePath)
+    private ParticleEntry? CreateParticle(
+        ulong ownerSteamId,
+        CCSPlayerPawn pawn,
+        string particlePath,
+        float heightOffset)
     {
         if (string.IsNullOrWhiteSpace(particlePath))
         {
             Logger.LogWarning("[Snow] Путь к particle effect не задан в config.json.");
             return null;
         }
+
+        var origin = pawn.AbsOrigin;
+        if (origin is null)
+            return null;
 
         var particle = Utilities.CreateEntityByName<CParticleSystem>("info_particle_system");
         if (particle is null)
@@ -301,11 +304,24 @@ public sealed class SnowPlugin : BasePlugin
 
         particle.EffectName = particlePath;
         particle.StartActive = true;
+        particle.Teleport(
+            new Vector(origin.X, origin.Y, origin.Z + heightOffset),
+            null,
+            null);
         particle.DispatchSpawn();
+
+        // Повторяем рабочую последовательность из оригинального Snow от Pisex:
+        // сначала создаём и размещаем particle, затем назначаем игрока родителем.
+        particle.AcceptInput("SetParent", pawn, particle, "!activator");
         particle.AcceptInput("Start");
 
-        Logger.LogDebug("[Snow] Создан эффект {Path} для SteamID {SteamId}", particlePath, ownerSteamId);
-        return new ParticleEntry(particle, particlePath);
+        Logger.LogInformation(
+            "[Snow] Создан и привязан эффект {Path} к Pawn {PawnHandle} игрока SteamID {SteamId}",
+            particlePath,
+            pawn.EntityHandle.Raw,
+            ownerSteamId);
+
+        return new ParticleEntry(particle, particlePath, heightOffset, pawn.EntityHandle.Raw);
     }
 
     private void RemoveParticle(ulong steamId)
@@ -336,9 +352,9 @@ public sealed class SnowPlugin : BasePlugin
 
     private sealed class SnowConfig
     {
-        public string ParticlePath { get; set; } = "particles/nox/snowfall_far.vpcf";
-        public string LocalParticlePath { get; set; } = "particles/nox/snowfall_far.vpcf";
-        public string GlobalParticlePath { get; set; } = "particles/nox/snowfall_far.vpcf";
+        public string ParticlePath { get; set; } = "particles/kolka/snow_more_snow.vpcf";
+        public string LocalParticlePath { get; set; } = "particles/kolka/snow_more_snow.vpcf";
+        public string GlobalParticlePath { get; set; } = "particles/kolka/snow_more_snow.vpcf";
         public string DefaultMode { get; set; } = "Local";
         public float BaseDensity { get; set; } = 1.0f;
         public float PositionUpdateInterval { get; set; } = 0.25f;
@@ -359,5 +375,9 @@ public sealed class SnowPlugin : BasePlugin
         Global
     }
 
-    private sealed record ParticleEntry(CParticleSystem Entity, string Path);
+    private sealed record ParticleEntry(
+        CParticleSystem Entity,
+        string Path,
+        float HeightOffset,
+        uint ParentPawnHandle);
 }
