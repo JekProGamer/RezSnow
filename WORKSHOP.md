@@ -20,6 +20,17 @@ It is 3,036 bytes (upstream Git blob SHA: `2861c0f25a5dbc22212397d84e82f03721081
 
 See [workshop/particles/kolka/README.md](workshop/particles/kolka/README.md) for the exact upstream file reference. Inspect the particle in Source 2 Viewer and include its required dependent materials/textures/other resources in the addon. Do not assume the single compiled particle file is sufficient.
 
+## MultiAddonManager download and installation
+
+MultiAddonManager is a separate MetaMod plugin; it is not compiled into the Snow DLL and does not need the .NET build. To make the Snow fix easier to install, use the official upstream release package:
+
+- **Official latest release (v1.7.5):** https://github.com/Source2ZE/MultiAddonManager/releases/latest
+- **Upstream source and GPL-3.0 license:** https://github.com/Source2ZE/MultiAddonManager
+
+Download the Linux package from the release assets (select the SteamRT build that matches the server runtime), then extract its contents into the server's `game/csgo` directory, preserving the package folder structure. The package supplies the MetaMod plugin and its config. Restart the server and verify it appears in `meta list`.
+
+This is intentionally linked to the official release instead of copying a third-party binary into this repository: that way you get the publisher's current build and original package layout. Release v1.7.5 was rebuilt for the CS2 update of 23 November 2026.
+
 ## Create and mount your own Workshop addon
 
 1. Obtain an authorized copy of the particle resource and prepare a CS2 Workshop addon containing it at the matching path `particles/kolka/snow_more_snow.vpcf_c`, plus all required dependencies.
