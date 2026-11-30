@@ -1,7 +1,7 @@
 {
-  "ParticlePath": "particles/nox/snowfall_far.vpcf",
-  "LocalParticlePath": "particles/nox/snowfall_far.vpcf",
-  "GlobalParticlePath": "particles/nox/snowfall_far.vpcf",
+  "ParticlePath": "particles/kolka/snow_more_snow.vpcf",
+  "LocalParticlePath": "particles/kolka/snow_more_snow.vpcf",
+  "GlobalParticlePath": "particles/kolka/snow_more_snow.vpcf",
   "DefaultMode": "Local",
   "BaseDensity": 1.0,
   "PositionUpdateInterval": 0.25,
