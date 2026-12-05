@@ -24,6 +24,8 @@ public sealed class SnowPlugin : BasePlugin
     private readonly Dictionary<int, float> _rotateStepBySlot = new();
     private readonly Dictionary<int, SnowMenuState> _menuStates = new();
     private readonly Dictionary<int, float> _menuLastInput = new();
+    private readonly Dictionary<int, float> _savedPlayerSpeed = new();
+    private readonly HashSet<int> _frozenPlayerSlots = new();
     private static readonly Dictionary<string, PlayerButtons> MenuButtons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["W"] = PlayerButtons.Forward, ["S"] = PlayerButtons.Back,
@@ -56,6 +58,8 @@ public sealed class SnowPlugin : BasePlugin
 
     public override void Unload(bool hotReload)
     {
+        foreach (var player in Utilities.GetPlayers())
+            if (player != null && player.IsValid) SetMenuFrozen(player, false);
         RemoveAllSnow();
         RemoveAllDecorations();
         RemoveListener<Listeners.OnServerPrecacheResources>(OnServerPrecacheResources);
@@ -159,6 +163,7 @@ public sealed class SnowPlugin : BasePlugin
             _rotateStepBySlot.Remove(ev.Userid.Slot);
             _menuStates.Remove(ev.Userid.Slot);
             _menuLastInput.Remove(ev.Userid.Slot);
+            SetMenuFrozen(ev.Userid, false);
         }
         return HookResult.Continue;
     }
@@ -228,6 +233,7 @@ public sealed class SnowPlugin : BasePlugin
         if (pushHistory && state.ActiveMenu != null)
             state.History.Push(state.ActiveMenu);
         state.ActiveMenu = menu;
+        SetMenuFrozen(player, true);
         state.SelectedIndex = Math.Clamp(state.SelectedIndex, 0, Math.Max(0, menu.Options.Count - 1));
         state.PreviousButtons = player.Buttons.ToString();
         state.OpenedAt = DateTime.UtcNow;
@@ -464,7 +470,31 @@ public sealed class SnowPlugin : BasePlugin
     private void CloseMenu(CCSPlayerController player)
     {
         _menuStates.Remove(player.Slot);
+        SetMenuFrozen(player, false);
         player.PrintToCenter(" ");
+    }
+
+    private void SetMenuFrozen(CCSPlayerController player, bool frozen)
+    {
+        if (player.PlayerPawn?.Value == null) return;
+        if (frozen)
+        {
+            if (!_savedPlayerSpeed.ContainsKey(player.Slot))
+                _savedPlayerSpeed[player.Slot] = player.PlayerPawn.Value.VelocityModifier;
+            _frozenPlayerSlots.Add(player.Slot);
+            player.PlayerPawn.Value.VelocityModifier = 0f;
+            return;
+        }
+        _frozenPlayerSlots.Remove(player.Slot);
+        if (_savedPlayerSpeed.TryGetValue(player.Slot, out var speed))
+        {
+            Server.NextFrame(() =>
+            {
+                if (player.IsValid && player.PlayerPawn?.Value != null)
+                    player.PlayerPawn.Value.VelocityModifier = speed;
+                _savedPlayerSpeed.Remove(player.Slot);
+            });
+        }
     }
 
     private void RenderCurrent(CCSPlayerController player)
