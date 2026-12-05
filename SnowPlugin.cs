@@ -123,6 +123,8 @@ public sealed class SnowPlugin : BasePlugin
 
     private void OnMapEnd()
     {
+        foreach (var player in Utilities.GetPlayers())
+            if (player != null && player.IsValid) SetMenuFrozen(player, false);
         RemoveAllSnow();
         RemoveAllDecorations();
         _selectedBySlot.Clear();
@@ -164,6 +166,8 @@ public sealed class SnowPlugin : BasePlugin
             _menuStates.Remove(ev.Userid.Slot);
             _menuLastInput.Remove(ev.Userid.Slot);
             SetMenuFrozen(ev.Userid, false);
+            _savedPlayerSpeed.Remove(ev.Userid.Slot);
+            _frozenPlayerSlots.Remove(ev.Userid.Slot);
         }
         return HookResult.Continue;
     }
