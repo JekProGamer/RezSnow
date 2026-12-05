@@ -401,19 +401,36 @@ public sealed class SnowPlugin : BasePlugin
         foreach (var player in Utilities.GetPlayers())
         {
             if (player == null || !player.IsValid) continue;
-            if (!_menuStates.TryGetValue(player.Slot, out var state) || state.ActiveMenu == null) continue;
+
+            if (_frozenPlayerSlots.Contains(player.Slot) &&
+                player.PlayerPawn?.Value != null &&
+                player.PlayerPawn.Value.IsValid)
+            {
+                player.PlayerPawn.Value.VelocityModifier = 0f;
+            }
+
+            if (!_menuStates.TryGetValue(player.Slot, out var state) || state.ActiveMenu == null)
+                continue;
+
+            // Center HTML is transient in CS2: refresh it every tick, just like AdminPlus.
+            RenderMenu(player, state);
+
             var snapshot = player.Buttons.ToString();
-            if (snapshot == state.PreviousButtons) continue;
+            if (snapshot == state.PreviousButtons)
+                continue;
             state.PreviousButtons = snapshot;
+
             // Ignore button transitions immediately after opening/replacing a menu.
-            // Chat/command input can leave a transient button state that must not close the editor.
             if (DateTime.UtcNow - state.OpenedAt < TimeSpan.FromMilliseconds(500) ||
-                DateTime.UtcNow - state.LastInput < TimeSpan.FromMilliseconds(120)) continue;
+                DateTime.UtcNow - state.LastInput < TimeSpan.FromMilliseconds(120))
+                continue;
+
             if (HasMenuButton("R", player.Buttons))
             {
                 CloseMenu(player);
                 continue;
             }
+
             bool handled = false;
             if (HasMenuButton("W", player.Buttons))
             {
@@ -440,6 +457,7 @@ public sealed class SnowPlugin : BasePlugin
                 }
                 handled = true;
             }
+
             if (handled)
             {
                 state.LastInput = DateTime.UtcNow;
