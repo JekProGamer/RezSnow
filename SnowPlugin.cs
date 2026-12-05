@@ -27,8 +27,10 @@ public sealed class SnowPlugin : BasePlugin
     private readonly Dictionary<int, float> _savedPlayerSpeed = new();
     private readonly HashSet<int> _frozenPlayerSlots = new();
     private readonly Dictionary<int, Dictionary<int, DateTime>> _insideDecorationSince = new();
+    private readonly List<TeleportPointData> _teleportPoints = new();
     private const double DecorationEjectDelaySeconds = 8.0;
     private const float DecorationPlayerPadding = 18f;
+    private const float MinimumTeleportPointDistance = 300f;
     private static readonly Dictionary<string, PlayerButtons> MenuButtons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["W"] = PlayerButtons.Forward, ["S"] = PlayerButtons.Back,
@@ -38,6 +40,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private string ConfigPath => Path.Combine(ModuleDirectory, "config.json");
     private string GetMapDataPath(string mapName) => Path.Combine(ModuleDirectory, "map_data", $"{mapName}.json");
+    private string GetMapTeleportPointsPath(string mapName) => Path.Combine(ModuleDirectory, "map_data", $"{mapName}_snowpoints.json");
     private string MapDataPath => GetMapDataPath(Server.MapName);
     private int _mapLoadGeneration;
 
@@ -55,7 +58,10 @@ public sealed class SnowPlugin : BasePlugin
         RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
         if (hotReload)
+        {
+            LoadMapTeleportPoints(Server.MapName);
             ScheduleMapDecorationLoad(Server.MapName);
+        }
     }
 
     public override void OnAllPluginsLoaded(bool hotReload)
@@ -140,6 +146,7 @@ public sealed class SnowPlugin : BasePlugin
         PrecacheModelIfSet("gift", _config.GiftModel);
         PrecacheModelIfSet("snowman", _config.SnowmanModel);
 
+        LoadMapTeleportPoints(mapName);
         ScheduleMapDecorationLoad(mapName);
     }
 
@@ -193,6 +200,7 @@ public sealed class SnowPlugin : BasePlugin
             if (player != null && player.IsValid) SetMenuFrozen(player, false);
         RemoveAllSnow();
         RemoveAllDecorations();
+        _teleportPoints.Clear();
         _selectedBySlot.Clear();
         _menuStates.Clear();
     }
@@ -247,7 +255,6 @@ public sealed class SnowPlugin : BasePlugin
         }
         return HookResult.Continue;
     }
-
     private HookResult OnPlayerDisconnect(EventPlayerDisconnect ev, GameEventInfo info)
     {
         if (ev.Userid != null)
@@ -334,9 +341,9 @@ public sealed class SnowPlugin : BasePlugin
                 continue;
             }
 
-            if ((now - enteredAt).TotalSeconds >= DecorationEjectDelaySeconds)
+            if ((now - enteredAt).TotalSeconds >= DecorationEjectDelaySeconds &&
+                TeleportPlayerToRandomPoint(player, pawn))
             {
-                EjectPlayerFromDecoration(player, pawn, decoration, i);
                 _insideDecorationSince.Remove(player.Slot);
                 return;
             }
@@ -402,42 +409,99 @@ public sealed class SnowPlugin : BasePlugin
         return maxX > minX && maxY > minY && maxZ > minZ;
     }
 
-    private void EjectPlayerFromDecoration(CCSPlayerController player, CCSPlayerPawn pawn,
-        DecorationInstance decoration, int decorationIndex)
+    private bool TeleportPlayerToRandomPoint(CCSPlayerController player, CCSPlayerPawn pawn)
     {
-        if (!TryGetDecorationBounds(decoration, out var minX, out var minY, out _,
-            out var maxX, out var maxY, out _))
+        var origin = pawn.AbsOrigin;
+        if (origin == null || _teleportPoints.Count == 0)
+            return false;
+
+        var minimumDistanceSquared = MinimumTeleportPointDistance * MinimumTeleportPointDistance;
+        var candidates = _teleportPoints.Where(point =>
+        {
+            var dx = point.X - origin.X;
+            var dy = point.Y - origin.Y;
+            var dz = point.Z - origin.Z;
+            var distanceSquared = dx * dx + dy * dy + dz * dz;
+            if (distanceSquared < minimumDistanceSquared)
+                return false;
+
+            var pointCenter = new Vector(point.X, point.Y, point.Z + 36f);
+            return !_decorations.Any(other => IsInsideDecoration(pointCenter, other, 8f));
+        }).ToList();
+
+        if (candidates.Count == 0)
+            return false;
+
+        var selected = candidates[Random.Shared.Next(candidates.Count)];
+        var target = new Vector(selected.X, selected.Y, selected.Z);
+        var angles = new QAngle(selected.Pitch, selected.Yaw, selected.Roll);
+        pawn.Teleport(target, angles, new Vector(0f, 0f, 0f));
+        player.PrintToChat("[{RED}Snow{WHITE}] {GREEN}Вы были перемещены из новогодней декорации.");
+        Logger.LogInformation("Teleported player {PlayerName} to random Snow point ({X}, {Y}, {Z}); {CandidateCount} valid points were available.",
+            player.PlayerName, selected.X, selected.Y, selected.Z, candidates.Count);
+        return true;
+    }
+
+    [ConsoleCommand("css_snowpoint", "Save the current position as a Snow teleport point.")]
+    [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
+    public void AddSnowTeleportPoint(CCSPlayerController? player, CommandInfo command)
+    {
+        if (!IsAdmin(player) || !TryGetPawn(player!, out var pawn))
             return;
 
         var origin = pawn.AbsOrigin;
         if (origin == null)
             return;
 
-        const float clearance = 36f;
-        var candidates = new[]
+        var angles = pawn.EyeAngles;
+        _teleportPoints.Add(new TeleportPointData
         {
-            new Vector(minX - clearance, origin.Y, origin.Z),
-            new Vector(maxX + clearance, origin.Y, origin.Z),
-            new Vector(origin.X, minY - clearance, origin.Z),
-            new Vector(origin.X, maxY + clearance, origin.Z)
-        };
+            X = origin.X, Y = origin.Y, Z = origin.Z,
+            Pitch = angles.X, Yaw = angles.Y, Roll = 0f
+        });
+        SaveMapTeleportPoints();
+        player!.PrintToChat("[{RED}Snow{WHITE}] {GREEN}Точка телепортации сохранена. Всего точек на карте: " + _teleportPoints.Count + ".");
+        Logger.LogInformation("Admin {PlayerName} added Snow teleport point #{PointCount} on map {MapName}.",
+            player.PlayerName, _teleportPoints.Count, Server.MapName);
+    }
 
-        var target = candidates
-            .Where(candidate => !_decorations.Where((_, index) => index != decorationIndex)
-                .Any(other => IsInsideDecoration(
-                    new Vector(candidate.X, candidate.Y, candidate.Z + 36f), other, 8f)))
-            .OrderBy(candidate =>
-                MathF.Pow(candidate.X - origin.X, 2) + MathF.Pow(candidate.Y - origin.Y, 2))
-            .FirstOrDefault();
+    private void LoadMapTeleportPoints(string mapName)
+    {
+        _teleportPoints.Clear();
+        var path = GetMapTeleportPointsPath(mapName);
+        if (!File.Exists(path))
+        {
+            Logger.LogInformation("No Snow teleport points saved for map {MapName}.", mapName);
+            return;
+        }
 
-        if (target == null)
-            target = candidates.OrderBy(candidate =>
-                MathF.Pow(candidate.X - origin.X, 2) + MathF.Pow(candidate.Y - origin.Y, 2)).First();
+        try
+        {
+            var points = JsonSerializer.Deserialize<List<TeleportPointData>>(File.ReadAllText(path), JsonOptions());
+            if (points != null)
+                _teleportPoints.AddRange(points);
+            Logger.LogInformation("Loaded {PointCount} Snow teleport points for map {MapName}.", _teleportPoints.Count, mapName);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load Snow teleport points for map {MapName} from {Path}.", mapName, path);
+        }
+    }
 
-        pawn.Teleport(target, null, new Vector(0f, 0f, 0f));
-        player.PrintToChat("[{RED}Snow{WHITE}] {GREEN}Вы были перемещены из новогодней декорации.");
-        Logger.LogInformation("Ejected player {PlayerName} from Snow decoration #{DecorationIndex} after {Seconds} seconds.",
-            player.PlayerName, decorationIndex + 1, DecorationEjectDelaySeconds);
+    private void SaveMapTeleportPoints()
+    {
+        try
+        {
+            var path = GetMapTeleportPointsPath(Server.MapName);
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+            File.WriteAllText(path, JsonSerializer.Serialize(_teleportPoints, JsonOptions()));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save Snow teleport points for map {MapName}.", Server.MapName);
+        }
     }
 
     private void ApplySnow(CCSPlayerController player)
@@ -497,8 +561,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private SnowMenu CreateMenu(string title) => new(title);
 
-    private void OpenMenu(CCSPlayerController player, SnowMenu menu, bool pushHistory = true)
-    {
+    private void OpenMenu(CCSPlayerController player, SnowMenu menu, bool pushHistory = true)    {
         if (!player.IsValid) return;
         if (!_menuStates.TryGetValue(player.Slot, out var state))
             _menuStates[player.Slot] = state = new SnowMenuState();
@@ -747,8 +810,7 @@ public sealed class SnowPlugin : BasePlugin
         state.SelectedIndex = (state.SelectedIndex + direction + state.ActiveMenu.Options.Count) % state.ActiveMenu.Options.Count;
     }
 
-    private void GoBack(CCSPlayerController player)
-    {
+    private void GoBack(CCSPlayerController player)    {
         if (!_menuStates.TryGetValue(player.Slot, out var state)) return;
         if (state.History.Count == 0)
         {
@@ -997,8 +1059,7 @@ public sealed class SnowPlugin : BasePlugin
         public string Title { get; }
         public List<SnowMenuOption> Options { get; } = new();
         public SnowMenu(string title) => Title = title;
-        public SnowMenu Add(string text, Action<CCSPlayerController> action) { Options.Add(new SnowMenuOption(text, action)); return this; }
-    }
+        public SnowMenu Add(string text, Action<CCSPlayerController> action) { Options.Add(new SnowMenuOption(text, action)); return this; }    }
     private sealed record SnowMenuOption(string Text, Action<CCSPlayerController> Action);
     private sealed class SnowMenuState
     {
@@ -1037,5 +1098,15 @@ public sealed class SnowPlugin : BasePlugin
     private sealed class DecorationInstance : DecorationData
     {
         public CDynamicProp? Entity { get; set; }
+    }
+
+    private sealed class TeleportPointData
+    {
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float Z { get; set; }
+        public float Pitch { get; set; }
+        public float Yaw { get; set; }
+        public float Roll { get; set; }
     }
 }
