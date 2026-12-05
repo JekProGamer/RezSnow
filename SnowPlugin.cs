@@ -34,7 +34,9 @@ public sealed class SnowPlugin : BasePlugin
     };
 
     private string ConfigPath => Path.Combine(ModuleDirectory, "config.json");
-    private string MapDataPath => Path.Combine(ModuleDirectory, "map_data", $"{Server.MapName}.json");
+    private string GetMapDataPath(string mapName) => Path.Combine(ModuleDirectory, "map_data", $"{mapName}.json");
+    private string MapDataPath => GetMapDataPath(Server.MapName);
+    private int _mapLoadGeneration;
 
     public override void Load(bool hotReload)
     {
@@ -48,7 +50,7 @@ public sealed class SnowPlugin : BasePlugin
         RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
         if (hotReload)
-            Server.NextFrame(LoadMapDecorations);
+            ScheduleMapDecorationLoad(Server.MapName);
     }
 
     public override void OnAllPluginsLoaded(bool hotReload)
@@ -131,7 +133,33 @@ public sealed class SnowPlugin : BasePlugin
         PrecacheModelIfSet("gift", _config.GiftModel);
         PrecacheModelIfSet("snowman", _config.SnowmanModel);
 
-        Server.NextFrame(LoadMapDecorations);
+        ScheduleMapDecorationLoad(mapName);
+    }
+
+    // Wait several server frames so the new map and its entity system are ready.
+    // The map name is captured from OnMapStart instead of reading Server.MapName later.
+    private void ScheduleMapDecorationLoad(string mapName)
+    {
+        var generation = ++_mapLoadGeneration;
+
+        void WaitForMapReady(int framesRemaining)
+        {
+            Server.NextFrame(() =>
+            {
+                if (generation != _mapLoadGeneration)
+                    return;
+
+                if (framesRemaining > 1)
+                {
+                    WaitForMapReady(framesRemaining - 1);
+                    return;
+                }
+
+                LoadMapDecorations(mapName);
+            });
+        }
+
+        WaitForMapReady(3);
     }
 
     private void PrecacheModelIfSet(string kind, string modelPath)
@@ -152,6 +180,8 @@ public sealed class SnowPlugin : BasePlugin
 
     private void OnMapEnd()
     {
+        // Invalidate any pending load callback from the map that is ending.
+        _mapLoadGeneration++;
         foreach (var player in Utilities.GetPlayers())
             if (player != null && player.IsValid) SetMenuFrozen(player, false);
         RemoveAllSnow();
@@ -681,23 +711,42 @@ public sealed class SnowPlugin : BasePlugin
         return true;
     }
 
-    private void LoadMapDecorations()
+    private void LoadMapDecorations(string mapName)
     {
         RemoveAllDecorations();
-        if (!File.Exists(MapDataPath))
+        var dataPath = GetMapDataPath(mapName);
+        if (!File.Exists(dataPath))
+        {
+            Logger.LogInformation("No saved Snow decorations for map {MapName} at {DataPath}.", mapName, dataPath);
             return;
+        }
+
         try
         {
-            var entries = JsonSerializer.Deserialize<List<DecorationData>>(File.ReadAllText(MapDataPath), JsonOptions());
-            if (entries == null)
+            var entries = JsonSerializer.Deserialize<List<DecorationData>>(File.ReadAllText(dataPath), JsonOptions());
+            if (entries == null || entries.Count == 0)
+            {
+                Logger.LogInformation("Snow decoration file for map {MapName} is empty.", mapName);
                 return;
+            }
+
+            var loaded = 0;
             foreach (var item in entries)
-                SpawnDecoration(item.Kind, item.Model, new Vector(item.X, item.Y, item.Z),
-                    new QAngle(item.Pitch, item.Yaw, item.Roll));
+            {
+                if (SpawnDecoration(item.Kind, item.Model, new Vector(item.X, item.Y, item.Z),
+                    new QAngle(item.Pitch, item.Yaw, item.Roll)))
+                    loaded++;
+                else
+                    Logger.LogWarning("Failed to spawn Snow decoration {Kind} ({Model}) on map {MapName}.",
+                        item.Kind, item.Model, mapName);
+            }
+
+            Logger.LogInformation("Loaded {LoadedCount}/{TotalCount} Snow decorations for map {MapName}.",
+                loaded, entries.Count, mapName);
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Failed to load decorations for map {MapName}.", Server.MapName);
+            Logger.LogError(ex, "Failed to load decorations for map {MapName} from {DataPath}.", mapName, dataPath);
         }
     }
 
