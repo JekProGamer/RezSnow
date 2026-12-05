@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes;
@@ -96,7 +97,7 @@ public sealed class SnowPlugin : BasePlugin
     private HookResult OnPlayerConnectFull(EventPlayerConnectFull ev, GameEventInfo info)
     {
         var player = ev.Userid;
-        if (player != null && player.IsValid(true))
+        if (player != null && player.IsValid)
             Server.NextFrame(() => ApplySnow(player));
         return HookResult.Continue;
     }
