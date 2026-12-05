@@ -405,13 +405,15 @@ public sealed class SnowPlugin : BasePlugin
             var snapshot = player.Buttons.ToString();
             if (snapshot == state.PreviousButtons) continue;
             state.PreviousButtons = snapshot;
+            // Ignore button transitions immediately after opening/replacing a menu.
+            // Chat/command input can leave a transient button state that must not close the editor.
+            if (DateTime.UtcNow - state.OpenedAt < TimeSpan.FromMilliseconds(500) ||
+                DateTime.UtcNow - state.LastInput < TimeSpan.FromMilliseconds(120)) continue;
             if (HasMenuButton("R", player.Buttons))
             {
                 CloseMenu(player);
                 continue;
             }
-            if (DateTime.UtcNow - state.OpenedAt < TimeSpan.FromMilliseconds(400) ||
-                DateTime.UtcNow - state.LastInput < TimeSpan.FromMilliseconds(120)) continue;
             bool handled = false;
             if (HasMenuButton("W", player.Buttons))
             {
