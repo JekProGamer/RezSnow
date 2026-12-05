@@ -231,6 +231,7 @@ public sealed class SnowPlugin : BasePlugin
     private HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
     {
         var player = ev.Userid;
+        if (player != null) _insideDecorationSince.Remove(player.Slot);
         if (player == null || !player.IsValid)
             return HookResult.Continue;
         Server.NextFrame(() => ApplySnow(player));
@@ -240,7 +241,10 @@ public sealed class SnowPlugin : BasePlugin
     private HookResult OnPlayerDeath(EventPlayerDeath ev, GameEventInfo info)
     {
         if (ev.Userid != null)
+        {
             RemoveSnow(ev.Userid.Slot);
+            _insideDecorationSince.Remove(ev.Userid.Slot);
+        }
         return HookResult.Continue;
     }
 
@@ -859,6 +863,7 @@ public sealed class SnowPlugin : BasePlugin
         if (item.Entity != null && item.Entity.IsValid)
             item.Entity.Remove();
         _decorations.RemoveAt(index);
+        _insideDecorationSince.Clear();
         _selectedBySlot.Remove(player.Slot);
         foreach (var slot in _selectedBySlot.Keys.ToArray())
             if (_selectedBySlot[slot] > index) _selectedBySlot[slot]--;
