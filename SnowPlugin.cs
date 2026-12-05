@@ -2,11 +2,9 @@ using System.Text.Json;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
-using CounterStrikeSharp.API.Core.Capabilities;
 using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Utils;
-using WASDSharedAPI;
 
 namespace Snow;
 
@@ -17,14 +15,20 @@ public sealed class SnowPlugin : BasePlugin
     public override string ModuleAuthor => "RezTop";
     public override string ModuleDescription => "Christmas decorations, snowfall and admin editor";
 
-    private readonly PluginCapability<IWasdMenuManager> _menuCapability = new("wasdmenu:manager");
-    private IWasdMenuManager? _menus;
     private SnowConfig _config = new();
     private readonly Dictionary<int, CParticleSystem> _playerSnow = new();
     private readonly List<DecorationInstance> _decorations = new();
     private readonly Dictionary<int, int> _selectedBySlot = new();
     private readonly Dictionary<int, float> _moveStepBySlot = new();
     private readonly Dictionary<int, float> _rotateStepBySlot = new();
+    private readonly Dictionary<int, SnowMenuState> _menuStates = new();
+    private readonly Dictionary<int, float> _menuLastInput = new();
+    private static readonly Dictionary<string, PlayerButtons> MenuButtons = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["W"] = PlayerButtons.Forward, ["S"] = PlayerButtons.Back,
+        ["E"] = PlayerButtons.Use, ["A"] = PlayerButtons.Moveleft,
+        ["R"] = PlayerButtons.Reload
+    };
 
     private string ConfigPath => Path.Combine(ModuleDirectory, "config.json");
     private string MapDataPath => Path.Combine(ModuleDirectory, "map_data", $"{Server.MapName}.json");
@@ -34,6 +38,7 @@ public sealed class SnowPlugin : BasePlugin
         LoadConfig();
         RegisterListener<Listeners.OnServerPrecacheResources>(OnServerPrecacheResources);
         RegisterListener<Listeners.OnMapStart>(OnMapStart);
+        RegisterListener<Listeners.OnTick>(OnMenuTick);
         RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
         RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
         RegisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
@@ -45,9 +50,7 @@ public sealed class SnowPlugin : BasePlugin
 
     public override void OnAllPluginsLoaded(bool hotReload)
     {
-        _menus = _menuCapability.Get();
-        if (_menus == null)
-            Logger.LogError("WASDMenuAPI capability wasdmenu:manager not found. The !snowadm editor will be unavailable.");
+
     }
 
     public override void Unload(bool hotReload)
@@ -56,6 +59,7 @@ public sealed class SnowPlugin : BasePlugin
         RemoveAllDecorations();
         RemoveListener<Listeners.OnServerPrecacheResources>(OnServerPrecacheResources);
         RemoveListener<Listeners.OnMapStart>(OnMapStart);
+        RemoveListener<Listeners.OnTick>(OnMenuTick);
         RemoveListener<Listeners.OnMapEnd>(OnMapEnd);
         DeregisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
         DeregisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
@@ -117,6 +121,7 @@ public sealed class SnowPlugin : BasePlugin
         RemoveAllSnow();
         RemoveAllDecorations();
         _selectedBySlot.Clear();
+        _menuStates.Clear();
     }
 
     private HookResult OnPlayerConnectFull(EventPlayerConnectFull ev, GameEventInfo info)
@@ -151,6 +156,8 @@ public sealed class SnowPlugin : BasePlugin
             _selectedBySlot.Remove(ev.Userid.Slot);
             _moveStepBySlot.Remove(ev.Userid.Slot);
             _rotateStepBySlot.Remove(ev.Userid.Slot);
+            _menuStates.Remove(ev.Userid.Slot);
+            _menuLastInput.Remove(ev.Userid.Slot);
         }
         return HookResult.Continue;
     }
@@ -203,61 +210,71 @@ public sealed class SnowPlugin : BasePlugin
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
     public void OpenAdminEditor(CCSPlayerController? player, CommandInfo command)
     {
-        if (!IsAdmin(player))
-            return;
-        if (_menus == null)
-        {
-            player!.PrintToChat("[Snow] WASDMenuAPI не загружен. Проверь, что плагин WASDMenuAPI включён.");
-            return;
-        }
+        if (!IsAdmin(player)) return;
         _moveStepBySlot.TryAdd(player!.Slot, 5f);
         _rotateStepBySlot.TryAdd(player.Slot, 15f);
+        _menuStates.Remove(player.Slot);
         OpenMainMenu(player);
     }
 
+    private SnowMenu CreateMenu(string title) => new(title);
+
+    private void OpenMenu(CCSPlayerController player, SnowMenu menu, bool pushHistory = true)
+    {
+        if (!player.IsValid) return;
+        if (!_menuStates.TryGetValue(player.Slot, out var state))
+            _menuStates[player.Slot] = state = new SnowMenuState();
+        if (pushHistory && state.ActiveMenu != null)
+            state.History.Push(state.ActiveMenu);
+        state.ActiveMenu = menu;
+        state.SelectedIndex = Math.Clamp(state.SelectedIndex, 0, Math.Max(0, menu.Options.Count - 1));
+        state.PreviousButtons = player.Buttons.ToString();
+        state.OpenedAt = DateTime.UtcNow;
+        state.LastInput = DateTime.UtcNow;
+        RenderMenu(player, state);
+    }
+
+    private void ReplaceMenu(CCSPlayerController player, SnowMenu menu)
+        => OpenMenu(player, menu, false);
+
     private void OpenMainMenu(CCSPlayerController player)
     {
-        if (!IsAdmin(player) || _menus == null)
-            return;
-        var menu = _menus.CreateMenu("❄ Snow Editor");
-        menu.Add("Создать объект", (p, _) => OpenModelMenu(p));
-        menu.Add("Выбрать установленный объект", (p, _) => OpenDecorationList(p));
-        menu.Add("Сохранить все объекты", (p, _) =>
-        {
-            if (!IsAdmin(p)) return;
-            SaveMapDecorations();
-            p.PrintToChat("[Snow] Объекты сохранены для этой карты.");
-            OpenMainMenu(p);
-        });
-        menu.Add("Закрыть", (p, _) => _menus.CloseMenu(p));
-        _menus.OpenMainMenu(player, menu);
+        if (!IsAdmin(player)) return;
+        _menuStates.Remove(player.Slot);
+        OpenMenu(player, CreateMenu("❄ Snow Editor")
+            .Add("Создать объект", p => OpenModelMenu(p))
+            .Add("Выбрать установленный объект", p => OpenDecorationList(p))
+            .Add("Сохранить все объекты", p =>
+            {
+                SaveMapDecorations();
+                p.PrintToChat("[Snow] Объекты сохранены для этой карты.");
+                RenderCurrent(p);
+            }));
     }
 
     private void OpenModelMenu(CCSPlayerController player)
     {
-        if (!IsAdmin(player) || _menus == null)
-            return;
-        var menu = _menus.CreateMenu("Выбери модель");
-        AddModelChoice(menu, player, "🎄 Ёлка", "tree", _config.TreeModel);
-        AddModelChoice(menu, player, "💡 Гирлянда", "garland", _config.GarlandModel);
-        AddModelChoice(menu, player, "🎁 Подарок", "gift", _config.GiftModel);
-        AddModelChoice(menu, player, "⛄ Снеговик", "snowman", _config.SnowmanModel);
-        menu.Add("Назад", (p, _) => OpenMainMenu(p));
-        _menus.OpenMainMenu(player, menu);
+        if (!IsAdmin(player)) return;
+        var menu = CreateMenu("Выбери модель");
+        AddModelChoice(menu, "🎄 Ёлка", "tree", _config.TreeModel);
+        AddModelChoice(menu, "💡 Гирлянда", "garland", _config.GarlandModel);
+        AddModelChoice(menu, "🎁 Подарок", "gift", _config.GiftModel);
+        AddModelChoice(menu, "⛄ Снеговик", "snowman", _config.SnowmanModel);
+        OpenMenu(player, menu);
     }
 
-    private void AddModelChoice(IWasdMenu menu, CCSPlayerController player, string title, string kind, string model)
+    private void AddModelChoice(SnowMenu menu, string title, string kind, string model)
     {
-        if (string.IsNullOrWhiteSpace(model))
+        menu.Add(title, p =>
         {
-            menu.Add($"{title} — путь не задан", (p, _) =>
+            if (string.IsNullOrWhiteSpace(model))
             {
                 p.PrintToChat("[Snow] Укажи путь модели в config.json и перезапусти карту.");
-                OpenModelMenu(p);
-            });
-            return;
-        }
-        menu.Add(title, (p, _) => CreateDecoration(p, kind, model));
+                RenderCurrent(p);
+                return;
+            }
+            CreateDecoration(p, kind, model);
+        });
     }
 
     private void CreateDecoration(CCSPlayerController player, string kind, string model)
@@ -287,14 +304,13 @@ public sealed class SnowPlugin : BasePlugin
 
     private void OpenDecorationList(CCSPlayerController player)
     {
-        if (!IsAdmin(player) || _menus == null)
-            return;
-        var menu = _menus.CreateMenu("Объекты на этой карте");
+        if (!IsAdmin(player)) return;
+        var menu = CreateMenu("Объекты на этой карте");
         for (var i = 0; i < _decorations.Count; i++)
         {
             var index = i;
             var item = _decorations[index];
-            menu.Add($"{GetKindName(item.Kind)} #{index + 1}", (p, _) =>
+            menu.Add($"{GetKindName(item.Kind)} #{index + 1}", p =>
             {
                 if (!IsAdmin(p)) return;
                 _selectedBySlot[p.Slot] = index;
@@ -302,86 +318,183 @@ public sealed class SnowPlugin : BasePlugin
             });
         }
         if (_decorations.Count == 0)
-            menu.Add("На карте пока нет объектов", (p, _) => OpenMainMenu(p));
-        menu.Add("Назад", (p, _) => OpenMainMenu(p));
-        _menus.OpenMainMenu(player, menu);
+            menu.Add("На карте пока нет объектов", _ => { });
+        OpenMenu(player, menu);
     }
 
     private void OpenTransformMenu(CCSPlayerController player)
     {
-        if (!IsAdmin(player) || _menus == null)
-            return;
+        if (!IsAdmin(player)) return;
         if (!TryGetSelected(player, out var item, out var index))
         {
             OpenDecorationList(player);
             return;
         }
-
-        _moveStepBySlot.TryGetValue(player.Slot, out var moveStep);
-        _rotateStepBySlot.TryGetValue(player.Slot, out var rotateStep);
-        if (moveStep <= 0) moveStep = 5f;
-        if (rotateStep <= 0) rotateStep = 15f;
-
-        var menu = _menus.CreateMenu($"{GetKindName(item.Kind)} #{index + 1}");
-        menu.Add($"Позиция X:{item.X:0.0} Y:{item.Y:0.0} Z:{item.Z:0.0}", (p, _) =>
+        var moveStep = _moveStepBySlot.TryGetValue(player.Slot, out var ms) && ms > 0 ? ms : 5f;
+        var rotateStep = _rotateStepBySlot.TryGetValue(player.Slot, out var rs) && rs > 0 ? rs : 15f;
+        var menu = CreateMenu($"{GetKindName(item.Kind)} #{index + 1}");
+        menu.Add($"Позиция X:{item.X:0.0} Y:{item.Y:0.0} Z:{item.Z:0.0}", p =>
+            p.PrintToChat($"[Snow] X={item.X:0.0} Y={item.Y:0.0} Z={item.Z:0.0} | Pitch={item.Pitch:0} Yaw={item.Yaw:0} Roll={item.Roll:0}"));
+        menu.Add($"X − ({moveStep:0.##})", p => ChangeTransform(p, -moveStep, 0, 0, 0, 0, 0));
+        menu.Add($"X + ({moveStep:0.##})", p => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
+        menu.Add($"Y − ({moveStep:0.##})", p => ChangeTransform(p, 0, -moveStep, 0, 0, 0, 0));
+        menu.Add($"Y + ({moveStep:0.##})", p => ChangeTransform(p, 0, moveStep, 0, 0, 0, 0));
+        menu.Add($"Z − ({moveStep:0.##})", p => ChangeTransform(p, 0, 0, -moveStep, 0, 0, 0));
+        menu.Add($"Z + ({moveStep:0.##})", p => ChangeTransform(p, 0, 0, moveStep, 0, 0, 0));
+        menu.Add($"Вращение X ({item.Pitch:0}°)", p => OpenRotationMenu(p, "X"));
+        menu.Add($"Вращение Y ({item.Yaw:0}°)", p => OpenRotationMenu(p, "Y"));
+        menu.Add($"Вращение Z ({item.Roll:0}°)", p => OpenRotationMenu(p, "Z"));
+        menu.Add($"Шаг перемещения: {moveStep:0.##}", p => OpenStepMenu(p, false));
+        menu.Add($"Шаг вращения: {rotateStep:0.##}°", p => OpenStepMenu(p, true));
+        menu.Add("Сохранить объект", p =>
         {
-            p.PrintToChat($"[Snow] X={item.X:0.0} Y={item.Y:0.0} Z={item.Z:0.0} | Pitch={item.Pitch:0} Yaw={item.Yaw:0} Roll={item.Roll:0}");
-            OpenTransformMenu(p);
-        });
-        menu.Add("X −", (p, _) => ChangeTransform(p, -moveStep, 0, 0, 0, 0, 0));
-        menu.Add("X +", (p, _) => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
-        menu.Add("Y −", (p, _) => ChangeTransform(p, 0, -moveStep, 0, 0, 0, 0));
-        menu.Add("Y +", (p, _) => ChangeTransform(p, 0, moveStep, 0, 0, 0, 0));
-        menu.Add("Z −", (p, _) => ChangeTransform(p, 0, 0, -moveStep, 0, 0, 0));
-        menu.Add("Z +", (p, _) => ChangeTransform(p, 0, 0, moveStep, 0, 0, 0));
-        menu.Add($"Вращение X − / + ({item.Pitch:0}°)", (p, _) => OpenRotationMenu(p, "X"));
-        menu.Add($"Вращение Y − / + ({item.Yaw:0}°)", (p, _) => OpenRotationMenu(p, "Y"));
-        menu.Add($"Вращение Z − / + ({item.Roll:0}°)", (p, _) => OpenRotationMenu(p, "Z"));
-        menu.Add($"Шаг перемещения: {moveStep:0.##}", (p, _) => OpenStepMenu(p, false));
-        menu.Add($"Шаг вращения: {rotateStep:0.##}°", (p, _) => OpenStepMenu(p, true));
-        menu.Add("Сохранить объект", (p, _) =>
-        {
-            if (!IsAdmin(p)) return;
             SaveMapDecorations();
             p.PrintToChat("[Snow] Положение объекта сохранено.");
-            OpenTransformMenu(p);
+            RenderCurrent(p);
         });
-        menu.Add("Удалить объект", (p, _) => DeleteSelectedDecoration(p));
-        menu.Add("К списку объектов", (p, _) => OpenDecorationList(p));
-        menu.Add("Главное меню", (p, _) => OpenMainMenu(p));
-        _menus.OpenMainMenu(player, menu);
+        menu.Add("Удалить объект", p => DeleteSelectedDecoration(p));
+        OpenMenu(player, menu);
     }
 
     private void OpenRotationMenu(CCSPlayerController player, string axis)
     {
-        if (!IsAdmin(player) || _menus == null || !TryGetSelected(player, out _, out _))
-            return;
+        if (!IsAdmin(player) || !TryGetSelected(player, out var item, out _)) return;
         var step = _rotateStepBySlot.TryGetValue(player.Slot, out var value) && value > 0 ? value : 15f;
-        var menu = _menus.CreateMenu($"Вращение по {axis}");
-        menu.Add($"{axis} −{step:0.##}°", (p, _) => ChangeRotation(p, axis, -step));
-        menu.Add($"{axis} +{step:0.##}°", (p, _) => ChangeRotation(p, axis, step));
-        menu.Add("Назад к объекту", (p, _) => OpenTransformMenu(p));
-        _menus.OpenMainMenu(player, menu);
+        var current = axis == "X" ? item.Pitch : axis == "Y" ? item.Yaw : item.Roll;
+        var menu = CreateMenu($"Вращение {axis} ({current:0}°)");
+        menu.Add($"− {step:0.##}°", p => ChangeRotation(p, axis, -step));
+        menu.Add($"+ {step:0.##}°", p => ChangeRotation(p, axis, step));
+        OpenMenu(player, menu);
     }
 
     private void OpenStepMenu(CCSPlayerController player, bool rotation)
     {
-        if (!IsAdmin(player) || _menus == null)
-            return;
-        var menu = _menus.CreateMenu(rotation ? "Шаг вращения" : "Шаг перемещения");
-        foreach (var step in rotation ? new[] { 1f, 5f, 15f, 45f, 90f } : new[] { 0.5f, 1f, 5f, 10f, 25f, 50f })
+        if (!IsAdmin(player)) return;
+        var menu = CreateMenu(rotation ? "Шаг вращения" : "Шаг перемещения");
+        foreach (var value in rotation ? new[] { 1f, 5f, 15f, 45f, 90f } : new[] { 0.5f, 1f, 5f, 10f, 25f, 50f })
         {
-            var selected = step;
-            menu.Add(rotation ? $"{selected:0.##}°" : $"{selected:0.##} units", (p, _) =>
+            var selected = value;
+            menu.Add(rotation ? $"{selected:0.##}°" : $"{selected:0.##} units", p =>
             {
-                if (!IsAdmin(p)) return;
                 if (rotation) _rotateStepBySlot[p.Slot] = selected;
                 else _moveStepBySlot[p.Slot] = selected;
-                OpenTransformMenu(p);
+                GoBack(p);
+                RenderCurrent(p);
             });
         }
-        menu.Add("Назад", (p, _) => OpenTransformMenu(p));
-        _menus.OpenMainMenu(player, menu);
+        OpenMenu(player, menu);
+    }
+
+    private void OnMenuTick()
+    {
+        foreach (var player in Utilities.GetPlayers())
+        {
+            if (player == null || !player.IsValid) continue;
+            if (!_menuStates.TryGetValue(player.Slot, out var state) || state.ActiveMenu == null) continue;
+            var snapshot = player.Buttons.ToString();
+            if (snapshot == state.PreviousButtons) continue;
+            state.PreviousButtons = snapshot;
+            if (HasMenuButton("R", player.Buttons))
+            {
+                CloseMenu(player);
+                continue;
+            }
+            if (DateTime.UtcNow - state.OpenedAt < TimeSpan.FromMilliseconds(400) ||
+                DateTime.UtcNow - state.LastInput < TimeSpan.FromMilliseconds(120)) continue;
+            bool handled = false;
+            if (HasMenuButton("W", player.Buttons))
+            {
+                MoveMenuSelection(state, -1);
+                handled = true;
+            }
+            else if (HasMenuButton("S", player.Buttons))
+            {
+                MoveMenuSelection(state, 1);
+                handled = true;
+            }
+            else if (HasMenuButton("A", player.Buttons))
+            {
+                GoBack(player);
+                handled = true;
+            }
+            else if (HasMenuButton("E", player.Buttons))
+            {
+                var menu = state.ActiveMenu;
+                if (menu != null && menu.Options.Count > 0)
+                {
+                    var option = menu.Options[Math.Clamp(state.SelectedIndex, 0, menu.Options.Count - 1)];
+                    option.Action(player);
+                }
+                handled = true;
+            }
+            if (handled)
+            {
+                state.LastInput = DateTime.UtcNow;
+                if (_menuStates.TryGetValue(player.Slot, out var current) && current.ActiveMenu != null)
+                    RenderMenu(player, current);
+            }
+        }
+    }
+
+    private static bool HasMenuButton(string key, PlayerButtons buttons)
+        => MenuButtons.TryGetValue(key, out var button) && buttons.HasFlag(button);
+
+    private static void MoveMenuSelection(SnowMenuState state, int direction)
+    {
+        if (state.ActiveMenu == null || state.ActiveMenu.Options.Count == 0) return;
+        state.SelectedIndex = (state.SelectedIndex + direction + state.ActiveMenu.Options.Count) % state.ActiveMenu.Options.Count;
+    }
+
+    private void GoBack(CCSPlayerController player)
+    {
+        if (!_menuStates.TryGetValue(player.Slot, out var state)) return;
+        if (state.History.Count == 0)
+        {
+            CloseMenu(player);
+            return;
+        }
+        state.ActiveMenu = state.History.Pop();
+        state.SelectedIndex = Math.Clamp(state.SelectedIndex, 0, Math.Max(0, state.ActiveMenu.Options.Count - 1));
+        state.OpenedAt = DateTime.UtcNow;
+        state.PreviousButtons = player.Buttons.ToString();
+        RenderMenu(player, state);
+    }
+
+    private void CloseMenu(CCSPlayerController player)
+    {
+        _menuStates.Remove(player.Slot);
+        player.PrintToCenter(" ");
+    }
+
+    private void RenderCurrent(CCSPlayerController player)
+    {
+        if (_menuStates.TryGetValue(player.Slot, out var state))
+            RenderMenu(player, state);
+    }
+
+    private static void RenderMenu(CCSPlayerController player, SnowMenuState state)
+    {
+        var menu = state.ActiveMenu;
+        if (menu == null) return;
+        const int visible = 5;
+        int total = menu.Options.Count;
+        int selected = Math.Clamp(state.SelectedIndex, 0, Math.Max(0, total - 1));
+        int start = Math.Max(0, selected - visible / 2);
+        if (start + visible > total) start = Math.Max(0, total - visible);
+        int end = Math.Min(total, start + visible);
+        var html = new System.Text.StringBuilder();
+        html.Append($"<b><font color='red' class='fontSize-m'>{menu.Title}</font></b> <font color='yellow' class='fontSize-sm'>{(total == 0 ? 0 : selected + 1)}</font>/<font color='orange' class='fontSize-sm'>{total}</font><br>");
+        for (int i = start; i < end; i++)
+        {
+            var selectedLine = i == selected;
+            var color = selectedLine ? "#9acd32" : "white";
+            var label = menu.Options[i].Text.Replace("<", "&lt;").Replace(">", "&gt;");
+            html.Append(selectedLine
+                ? $"<b><font color='yellow'>►[</font> <font color='{color}' class='fontSize-m'>{label}</font> <font color='yellow'>]◄</font></b><br>"
+                : $"<font color='{color}' class='fontSize-m'>{label}</font><br>");
+        }
+        html.Append("<font color='#ff3333' class='fontSize-sm'>Навигация: <font color='#f5a142'>[W/S]</font> | Выбрать: <font color='#f5a142'>[E]</font> | Назад: <font color='#f5a142'>[A]</font> | Выход: <font color='#f5a142'>[R]</font></font>");
+        player.PrintToCenterHtml(html.ToString());
     }
 
     private void ChangeTransform(CCSPlayerController player, float dx, float dy, float dz, float dp, float dyaw, float dr)
@@ -391,7 +504,7 @@ public sealed class SnowPlugin : BasePlugin
         item.X += dx; item.Y += dy; item.Z += dz;
         item.Pitch += dp; item.Yaw += dyaw; item.Roll += dr;
         ApplyTransform(item);
-        OpenTransformMenu(player);
+        RenderCurrent(player);
     }
 
     private void ChangeRotation(CCSPlayerController player, string axis, float delta)
@@ -405,7 +518,7 @@ public sealed class SnowPlugin : BasePlugin
             case "Z": item.Roll += delta; break;
         }
         ApplyTransform(item);
-        OpenRotationMenu(player, axis);
+        RenderCurrent(player);
     }
 
     private static void ApplyTransform(DecorationInstance item)
@@ -528,6 +641,24 @@ public sealed class SnowPlugin : BasePlugin
             if (item.Entity != null && item.Entity.IsValid)
                 item.Entity.Remove();
         _decorations.Clear();
+    }
+
+    private sealed class SnowMenu
+    {
+        public string Title { get; }
+        public List<SnowMenuOption> Options { get; } = new();
+        public SnowMenu(string title) => Title = title;
+        public SnowMenu Add(string text, Action<CCSPlayerController> action) { Options.Add(new SnowMenuOption(text, action)); return this; }
+    }
+    private sealed record SnowMenuOption(string Text, Action<CCSPlayerController> Action);
+    private sealed class SnowMenuState
+    {
+        public SnowMenu? ActiveMenu { get; set; }
+        public Stack<SnowMenu> History { get; } = new();
+        public int SelectedIndex { get; set; }
+        public string PreviousButtons { get; set; } = string.Empty;
+        public DateTime OpenedAt { get; set; }
+        public DateTime LastInput { get; set; }
     }
 
     private sealed class SnowConfig
