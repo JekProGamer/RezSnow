@@ -435,7 +435,7 @@ public sealed class SnowPlugin : BasePlugin
                 MathF.Pow(candidate.X - origin.X, 2) + MathF.Pow(candidate.Y - origin.Y, 2)).First();
 
         pawn.Teleport(target, null, new Vector(0f, 0f, 0f));
-        player.PrintToChat("[Snow] Вы были перемещены из новогодней декорации.");
+        player.PrintToChat("[{RED}Snow{WHITE}] {GREEN}Вы были перемещены из новогодней декорации.");
         Logger.LogInformation("Ejected player {PlayerName} from Snow decoration #{DecorationIndex} after {Seconds} seconds.",
             player.PlayerName, decorationIndex + 1, DecorationEjectDelaySeconds);
     }
