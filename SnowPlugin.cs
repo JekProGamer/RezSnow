@@ -105,7 +105,7 @@ public sealed class SnowPlugin : BasePlugin
     private HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
     {
         var player = ev.Userid;
-        if (player == null || !player.IsValid(true))
+        if (player == null || !player.IsValid)
             return HookResult.Continue;
         Server.NextFrame(() => ApplySnow(player));
         return HookResult.Continue;
@@ -127,7 +127,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private void ApplySnow(CCSPlayerController player)
     {
-        if (!_config.SnowEnabled || string.IsNullOrWhiteSpace(_config.SnowParticle) || !player.IsValid(true))
+        if (!_config.SnowEnabled || string.IsNullOrWhiteSpace(_config.SnowParticle) || !player.IsValid)
             return;
 
         RemoveSnow(player.Slot);
@@ -178,7 +178,7 @@ public sealed class SnowPlugin : BasePlugin
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
     public void AddDecoration(CCSPlayerController? player, CommandInfo command)
     {
-        if (player == null || !player.IsValid(true))
+        if (player == null || !player.IsValid)
             return;
 
         var kind = command.GetArg(1).Trim().ToLowerInvariant();
