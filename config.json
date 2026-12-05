@@ -1,6 +1,6 @@
 {
   "SnowEnabled": true,
-  "SnowParticle": "particles/goldkingz/snowing/snowing.vpcf",
+  "SnowParticle": "particles/reztop/snowing/snowing.vpcf",
   "SnowHeight": 300.0,
   "TreeModel": "",
   "GarlandModel": "",
