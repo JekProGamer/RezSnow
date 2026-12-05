@@ -5,10 +5,9 @@ A lightweight CounterStrikeSharp plugin for a Christmas atmosphere.
 ## Included
 
 - Continuous snowfall using a configured `.vpcf` particle.
-- Christmas tree model.
-- Garland model.
-- Gift model.
+- Christmas tree, garland, gift and snowman models.
 - Per-map persistence for placed decorations.
+- Solid collision enabled for all four placed decorations (the compiled model must include collision geometry).
 
 ## Removed from the old HolidaysManager
 
@@ -18,6 +17,12 @@ Snowballs and Decoy conversion, snowball damage/refill, SkyBox replacement, othe
 
 - CounterStrikeSharp 1.0.381
 - .NET 10
+
+## Workshop assets
+
+Workshop addon ID: `3851041621`.
+
+Mount it on the server with MultiAddonManager before the map loads. Snow only precaches and uses configured resource paths; it does not mount or download Workshop addons itself.
 
 ## Configuration
 
@@ -31,8 +36,9 @@ Edit `config.json` in the plugin directory.
 | `TreeModel` | Christmas tree `.vmdl` path |
 | `GarlandModel` | Garland `.vmdl` path |
 | `GiftModel` | Gift `.vmdl` path |
+| `SnowmanModel` | Snowman `.vmdl` path |
 
-The three model paths are empty until the actual asset paths are supplied.
+The four model paths remain empty until their full resource paths (including folders and extensions) are confirmed from the Workshop addon.
 
 ## Admin commands
 
@@ -41,6 +47,7 @@ Commands require `@css/root`.
 - `css_snow_add tree` — place a tree in front of you.
 - `css_snow_add garland` — place a garland in front of you.
 - `css_snow_add gift` — place a gift in front of you.
+- `css_snow_add snowman` — place a snowman in front of you.
 - `css_snow_remove` — remove the last placed decoration.
 
 Decorations are saved automatically in `map_data/<mapname>.json` and restored when the map starts.
