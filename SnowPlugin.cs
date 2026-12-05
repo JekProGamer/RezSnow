@@ -1,25 +1,31 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
-using CounterStrikeSharp.API.Core.Attributes;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
+using CounterStrikeSharp.API.Core.Capabilities;
 using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Utils;
+using WASDSharedAPI;
 
 namespace Snow;
 
 public sealed class SnowPlugin : BasePlugin
 {
     public override string ModuleName => "Snow";
-    public override string ModuleVersion => "2.1.1";
+    public override string ModuleVersion => "2.2.0";
     public override string ModuleAuthor => "RezTop";
-    public override string ModuleDescription => "Christmas decorations and snowfall for CS2";
+    public override string ModuleDescription => "Christmas decorations, snowfall and admin editor";
 
+    private readonly PluginCapability<IWasdMenuManager> _menuCapability = new("wasdmenu:manager");
+    private IWasdMenuManager? _menus;
     private SnowConfig _config = new();
     private readonly Dictionary<int, CParticleSystem> _playerSnow = new();
     private readonly List<DecorationInstance> _decorations = new();
+    private readonly Dictionary<int, int> _selectedBySlot = new();
+    private readonly Dictionary<int, float> _moveStepBySlot = new();
+    private readonly Dictionary<int, float> _rotateStepBySlot = new();
+
     private string ConfigPath => Path.Combine(ModuleDirectory, "config.json");
     private string MapDataPath => Path.Combine(ModuleDirectory, "map_data", $"{Server.MapName}.json");
 
@@ -35,6 +41,13 @@ public sealed class SnowPlugin : BasePlugin
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
         if (hotReload)
             Server.NextFrame(LoadMapDecorations);
+    }
+
+    public override void OnAllPluginsLoaded(bool hotReload)
+    {
+        _menus = _menuCapability.Get();
+        if (_menus == null)
+            Logger.LogError("WASDMenuAPI capability wasdmenu:manager not found. The !snowadm editor will be unavailable.");
     }
 
     public override void Unload(bool hotReload)
@@ -72,6 +85,16 @@ public sealed class SnowPlugin : BasePlugin
         PropertyNameCaseInsensitive = true
     };
 
+    private bool IsAdmin(CCSPlayerController? player)
+    {
+        if (player == null || !player.IsValid)
+            return false;
+        if (AdminManager.PlayerHasPermissions(player, "@css/root"))
+            return true;
+        player.PrintToChat("[Snow] Нет доступа. Редактор доступен только администраторам.");
+        return false;
+    }
+
     private void OnServerPrecacheResources(ResourceManifest manifest)
     {
         AddResourceIfSet(manifest, _config.SnowParticle);
@@ -93,6 +116,7 @@ public sealed class SnowPlugin : BasePlugin
     {
         RemoveAllSnow();
         RemoveAllDecorations();
+        _selectedBySlot.Clear();
     }
 
     private HookResult OnPlayerConnectFull(EventPlayerConnectFull ev, GameEventInfo info)
@@ -122,7 +146,12 @@ public sealed class SnowPlugin : BasePlugin
     private HookResult OnPlayerDisconnect(EventPlayerDisconnect ev, GameEventInfo info)
     {
         if (ev.Userid != null)
+        {
             RemoveSnow(ev.Userid.Slot);
+            _selectedBySlot.Remove(ev.Userid.Slot);
+            _moveStepBySlot.Remove(ev.Userid.Slot);
+            _rotateStepBySlot.Remove(ev.Userid.Slot);
+        }
         return HookResult.Continue;
     }
 
@@ -135,11 +164,9 @@ public sealed class SnowPlugin : BasePlugin
         var pawnHandle = player.PlayerPawn;
         if (pawnHandle == null || !pawnHandle.IsValid)
             return;
-
         var pawn = pawnHandle.Value;
         if (pawn == null || !pawn.IsValid)
             return;
-
         var origin = pawn.AbsOrigin;
         if (origin == null)
             return;
@@ -147,14 +174,11 @@ public sealed class SnowPlugin : BasePlugin
         var particle = Utilities.CreateEntityByName<CParticleSystem>("info_particle_system");
         if (particle == null)
             return;
-
         particle.StartActive = true;
         particle.EffectName = _config.SnowParticle;
         particle.DispatchSpawn();
-
-        var angles = pawn.EyeAngles;
         var position = new Vector(origin.X, origin.Y, origin.Z + _config.SnowHeight);
-        particle.Teleport(position, angles);
+        particle.Teleport(position, pawn.EyeAngles);
         particle.AcceptInput("SetParent", pawn, null, "!activator");
         _playerSnow[player.Slot] = particle;
     }
@@ -170,97 +194,279 @@ public sealed class SnowPlugin : BasePlugin
     private void RemoveAllSnow()
     {
         foreach (var particle in _playerSnow.Values)
-        {
             if (particle != null && particle.IsValid)
                 particle.Remove();
-        }
         _playerSnow.Clear();
     }
 
-    [ConsoleCommand("css_snow_add", "Place a Christmas tree, garland, gift or snowman in front of you.")]
-    [RequiresPermissions("@css/root")]
-    [CommandHelper(whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
-    public void AddDecoration(CCSPlayerController? player, CommandInfo command)
+    [ConsoleCommand("css_snowadm", "Open the Snow admin decoration editor.")]
+    [CommandHelper(whoCanExecute: CommandUsage.CLIENT_ONLY)]
+    public void OpenAdminEditor(CCSPlayerController? player, CommandInfo command)
     {
-        if (player == null || !player.IsValid)
+        if (!IsAdmin(player))
             return;
-
-        var kind = command.GetArg(1).Trim().ToLowerInvariant();
-        var model = kind switch
+        if (_menus == null)
         {
-            "tree" => _config.TreeModel,
-            "garland" => _config.GarlandModel,
-            "gift" => _config.GiftModel,
-            "snowman" => _config.SnowmanModel,
-            _ => string.Empty
-        };
+            player!.PrintToChat("[Snow] WASDMenuAPI не загружен. Проверь, что плагин WASDMenuAPI включён.");
+            return;
+        }
+        _moveStepBySlot.TryAdd(player!.Slot, 5f);
+        _rotateStepBySlot.TryAdd(player.Slot, 15f);
+        OpenMainMenu(player);
+    }
 
+    private void OpenMainMenu(CCSPlayerController player)
+    {
+        if (!IsAdmin(player) || _menus == null)
+            return;
+        var menu = _menus.CreateMenu("❄ Snow Editor");
+        menu.Add("Создать объект", (p, _) => OpenModelMenu(p));
+        menu.Add("Выбрать установленный объект", (p, _) => OpenDecorationList(p));
+        menu.Add("Сохранить все объекты", (p, _) =>
+        {
+            if (!IsAdmin(p)) return;
+            SaveMapDecorations();
+            p.PrintToChat("[Snow] Объекты сохранены для этой карты.");
+            OpenMainMenu(p);
+        });
+        menu.Add("Закрыть", (p, _) => _menus.CloseMenu(p));
+        _menus.OpenMainMenu(player, menu);
+    }
+
+    private void OpenModelMenu(CCSPlayerController player)
+    {
+        if (!IsAdmin(player) || _menus == null)
+            return;
+        var menu = _menus.CreateMenu("Выбери модель");
+        AddModelChoice(menu, player, "🎄 Ёлка", "tree", _config.TreeModel);
+        AddModelChoice(menu, player, "💡 Гирлянда", "garland", _config.GarlandModel);
+        AddModelChoice(menu, player, "🎁 Подарок", "gift", _config.GiftModel);
+        AddModelChoice(menu, player, "⛄ Снеговик", "snowman", _config.SnowmanModel);
+        menu.Add("Назад", (p, _) => OpenMainMenu(p));
+        _menus.OpenMainMenu(player, menu);
+    }
+
+    private void AddModelChoice(IWasdMenu menu, CCSPlayerController player, string title, string kind, string model)
+    {
         if (string.IsNullOrWhiteSpace(model))
         {
-            player.PrintToChat("[Snow] Укажи tree, garland, gift или snowman и проверь путь модели в config.json.");
+            menu.Add($"{title} — путь не задан", (p, _) =>
+            {
+                p.PrintToChat("[Snow] Укажи путь модели в config.json и перезапусти карту.");
+                OpenModelMenu(p);
+            });
             return;
         }
-
-        var pawnHandle = player.PlayerPawn;
-        if (pawnHandle == null || !pawnHandle.IsValid)
-            return;
-        var pawn = pawnHandle.Value;
-        if (pawn == null || !pawn.IsValid)
-            return;
-
-        var pawnOrigin = pawn.AbsOrigin;
-        if (pawnOrigin == null)
-            return;
-
-        var yaw = pawn.EyeAngles.Y * Math.PI / 180.0;
-        var position = new Vector(
-            pawnOrigin.X + (float)Math.Cos(yaw) * 100f,
-            pawnOrigin.Y + (float)Math.Sin(yaw) * 100f,
-            pawnOrigin.Z
-        );
-        var rotation = new QAngle(0f, pawn.EyeAngles.Y, 0f);
-
-        if (SpawnDecoration(kind, model, position, rotation))
-        {
-            SaveMapDecorations();
-            player.PrintToChat($"[Snow] Размещено: {kind}");
-        }
+        menu.Add(title, (p, _) => CreateDecoration(p, kind, model));
     }
 
-    [ConsoleCommand("css_snow_remove", "Remove the most recently placed Christmas decoration.")]
-    [RequiresPermissions("@css/root")]
-    [CommandHelper(whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
-    public void RemoveLastDecoration(CCSPlayerController? player, CommandInfo command)
+    private void CreateDecoration(CCSPlayerController player, string kind, string model)
     {
-        if (_decorations.Count == 0)
+        if (!IsAdmin(player) || !TryGetPawn(player, out var pawn))
+            return;
+        var origin = pawn.AbsOrigin;
+        if (origin == null)
+            return;
+        var yaw = pawn.EyeAngles.Y * MathF.PI / 180f;
+        var position = new Vector(
+            origin.X + MathF.Cos(yaw) * 100f,
+            origin.Y + MathF.Sin(yaw) * 100f,
+            origin.Z
+        );
+        var angles = new QAngle(0f, pawn.EyeAngles.Y, 0f);
+        if (!SpawnDecoration(kind, model, position, angles))
         {
-            player?.PrintToChat("[Snow] На карте нет размещённых объектов.");
+            player.PrintToChat("[Snow] Не удалось создать объект. Проверь путь модели и Workshop-аддон.");
+            return;
+        }
+        var index = _decorations.Count - 1;
+        _selectedBySlot[player.Slot] = index;
+        player.PrintToChat("[Snow] Объект создан перед тобой. Настрой его положение и нажми «Сохранить».");
+        OpenTransformMenu(player);
+    }
+
+    private void OpenDecorationList(CCSPlayerController player)
+    {
+        if (!IsAdmin(player) || _menus == null)
+            return;
+        var menu = _menus.CreateMenu("Объекты на этой карте");
+        for (var i = 0; i < _decorations.Count; i++)
+        {
+            var index = i;
+            var item = _decorations[index];
+            menu.Add($"{GetKindName(item.Kind)} #{index + 1}", (p, _) =>
+            {
+                if (!IsAdmin(p)) return;
+                _selectedBySlot[p.Slot] = index;
+                OpenTransformMenu(p);
+            });
+        }
+        if (_decorations.Count == 0)
+            menu.Add("На карте пока нет объектов", (p, _) => OpenMainMenu(p));
+        menu.Add("Назад", (p, _) => OpenMainMenu(p));
+        _menus.OpenMainMenu(player, menu);
+    }
+
+    private void OpenTransformMenu(CCSPlayerController player)
+    {
+        if (!IsAdmin(player) || _menus == null)
+            return;
+        if (!TryGetSelected(player, out var item, out var index))
+        {
+            OpenDecorationList(player);
             return;
         }
 
-        var last = _decorations[^1];
-        if (last.Entity != null && last.Entity.IsValid)
-            last.Entity.Remove();
-        _decorations.RemoveAt(_decorations.Count - 1);
-        SaveMapDecorations();
-        player?.PrintToChat("[Snow] Последний объект удалён.");
+        _moveStepBySlot.TryGetValue(player.Slot, out var moveStep);
+        _rotateStepBySlot.TryGetValue(player.Slot, out var rotateStep);
+        if (moveStep <= 0) moveStep = 5f;
+        if (rotateStep <= 0) rotateStep = 15f;
+
+        var menu = _menus.CreateMenu($"{GetKindName(item.Kind)} #{index + 1}");
+        menu.Add($"Перемещение X: {item.X:0.0}", (p, _) => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
+        menu.Add("X −", (p, _) => ChangeTransform(p, -moveStep, 0, 0, 0, 0, 0));
+        menu.Add("X +", (p, _) => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
+        menu.Add("Y −", (p, _) => ChangeTransform(p, 0, -moveStep, 0, 0, 0, 0));
+        menu.Add("Y +", (p, _) => ChangeTransform(p, 0, moveStep, 0, 0, 0, 0));
+        menu.Add("Z −", (p, _) => ChangeTransform(p, 0, 0, -moveStep, 0, 0, 0));
+        menu.Add("Z +", (p, _) => ChangeTransform(p, 0, 0, moveStep, 0, 0, 0));
+        menu.Add($"Вращение X − / + ({item.Pitch:0}°)", (p, _) => OpenRotationMenu(p, "X"));
+        menu.Add($"Вращение Y − / + ({item.Yaw:0}°)", (p, _) => OpenRotationMenu(p, "Y"));
+        menu.Add($"Вращение Z − / + ({item.Roll:0}°)", (p, _) => OpenRotationMenu(p, "Z"));
+        menu.Add($"Шаг перемещения: {moveStep:0.##}", (p, _) => OpenStepMenu(p, false));
+        menu.Add($"Шаг вращения: {rotateStep:0.##}°", (p, _) => OpenStepMenu(p, true));
+        menu.Add("Сохранить объект", (p, _) =>
+        {
+            if (!IsAdmin(p)) return;
+            SaveMapDecorations();
+            p.PrintToChat("[Snow] Положение объекта сохранено.");
+            OpenTransformMenu(p);
+        });
+        menu.Add("Удалить объект", (p, _) => DeleteSelectedDecoration(p));
+        menu.Add("К списку объектов", (p, _) => OpenDecorationList(p));
+        menu.Add("Главное меню", (p, _) => OpenMainMenu(p));
+        _menus.OpenMainMenu(player, menu);
     }
+
+    private void OpenRotationMenu(CCSPlayerController player, string axis)
+    {
+        if (!IsAdmin(player) || _menus == null || !TryGetSelected(player, out _, out _))
+            return;
+        var step = _rotateStepBySlot.TryGetValue(player.Slot, out var value) && value > 0 ? value : 15f;
+        var menu = _menus.CreateMenu($"Вращение по {axis}");
+        menu.Add($"{axis} −{step:0.##}°", (p, _) => ChangeRotation(p, axis, -step));
+        menu.Add($"{axis} +{step:0.##}°", (p, _) => ChangeRotation(p, axis, step));
+        menu.Add("Назад к объекту", (p, _) => OpenTransformMenu(p));
+        _menus.OpenMainMenu(player, menu);
+    }
+
+    private void OpenStepMenu(CCSPlayerController player, bool rotation)
+    {
+        if (!IsAdmin(player) || _menus == null)
+            return;
+        var menu = _menus.CreateMenu(rotation ? "Шаг вращения" : "Шаг перемещения");
+        foreach (var step in rotation ? new[] { 1f, 5f, 15f, 45f, 90f } : new[] { 0.5f, 1f, 5f, 10f, 25f, 50f })
+        {
+            var selected = step;
+            menu.Add(rotation ? $"{selected:0.##}°" : $"{selected:0.##} units", (p, _) =>
+            {
+                if (!IsAdmin(p)) return;
+                if (rotation) _rotateStepBySlot[p.Slot] = selected;
+                else _moveStepBySlot[p.Slot] = selected;
+                OpenTransformMenu(p);
+            });
+        }
+        menu.Add("Назад", (p, _) => OpenTransformMenu(p));
+        _menus.OpenMainMenu(player, menu);
+    }
+
+    private void ChangeTransform(CCSPlayerController player, float dx, float dy, float dz, float dp, float dyaw, float dr)
+    {
+        if (!IsAdmin(player) || !TryGetSelected(player, out var item, out _))
+            return;
+        item.X += dx; item.Y += dy; item.Z += dz;
+        item.Pitch += dp; item.Yaw += dyaw; item.Roll += dr;
+        ApplyTransform(item);
+        OpenTransformMenu(player);
+    }
+
+    private void ChangeRotation(CCSPlayerController player, string axis, float delta)
+    {
+        if (!IsAdmin(player) || !TryGetSelected(player, out var item, out _))
+            return;
+        switch (axis)
+        {
+            case "X": item.Pitch += delta; break;
+            case "Y": item.Yaw += delta; break;
+            case "Z": item.Roll += delta; break;
+        }
+        ApplyTransform(item);
+        OpenRotationMenu(player, axis);
+    }
+
+    private static void ApplyTransform(DecorationInstance item)
+    {
+        if (item.Entity == null || !item.Entity.IsValid)
+            return;
+        item.Entity.Teleport(new Vector(item.X, item.Y, item.Z), new QAngle(item.Pitch, item.Yaw, item.Roll), null);
+    }
+
+    private void DeleteSelectedDecoration(CCSPlayerController player)
+    {
+        if (!IsAdmin(player) || !TryGetSelected(player, out var item, out var index))
+            return;
+        if (item.Entity != null && item.Entity.IsValid)
+            item.Entity.Remove();
+        _decorations.RemoveAt(index);
+        _selectedBySlot.Remove(player.Slot);
+        foreach (var slot in _selectedBySlot.Keys.ToArray())
+            if (_selectedBySlot[slot] > index) _selectedBySlot[slot]--;
+        SaveMapDecorations();
+        player.PrintToChat("[Snow] Объект удалён.");
+        OpenDecorationList(player);
+    }
+
+    private bool TryGetSelected(CCSPlayerController player, out DecorationInstance item, out int index)
+    {
+        item = null!;
+        index = -1;
+        if (!_selectedBySlot.TryGetValue(player.Slot, out index) || index < 0 || index >= _decorations.Count)
+            return false;
+        item = _decorations[index];
+        return item.Entity != null && item.Entity.IsValid;
+    }
+
+    private static bool TryGetPawn(CCSPlayerController player, out CCSPlayerPawn pawn)
+    {
+        pawn = null!;
+        var handle = player.PlayerPawn;
+        if (handle == null || !handle.IsValid || handle.Value == null || !handle.Value.IsValid)
+            return false;
+        pawn = handle.Value;
+        return true;
+    }
+
+    private static string GetKindName(string kind) => kind switch
+    {
+        "tree" => "🎄 Ёлка",
+        "garland" => "💡 Гирлянда",
+        "gift" => "🎁 Подарок",
+        "snowman" => "⛄ Снеговик",
+        _ => kind
+    };
 
     private bool SpawnDecoration(string kind, string model, Vector position, QAngle rotation)
     {
         if (string.IsNullOrWhiteSpace(model))
             return false;
-
         var entity = Utilities.CreateEntityByName<CDynamicProp>("prop_dynamic");
         if (entity == null)
             return false;
-
         entity.SetModel(model);
         entity.DispatchSpawn();
         entity.AcceptInput("EnableCollision");
         entity.AcceptInput("SetEnableCollisions", null, null, "true");
         entity.Teleport(position, rotation, null);
-
         _decorations.Add(new DecorationInstance
         {
             Kind = kind, Model = model,
@@ -315,10 +521,8 @@ public sealed class SnowPlugin : BasePlugin
     private void RemoveAllDecorations()
     {
         foreach (var item in _decorations)
-        {
             if (item.Entity != null && item.Entity.IsValid)
                 item.Entity.Remove();
-        }
         _decorations.Clear();
     }
 
@@ -336,7 +540,6 @@ public sealed class SnowPlugin : BasePlugin
 
     private class DecorationData
     {
-        public DecorationData() { }
         public string Kind { get; set; } = "";
         public string Model { get; set; } = "";
         public float X { get; set; }
