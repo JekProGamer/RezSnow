@@ -974,8 +974,9 @@ public sealed class SnowPlugin : BasePlugin
             return false;
         entity.SetModel(model);
         entity.DispatchSpawn();
-        entity.AcceptInput("EnableCollision");
-        entity.AcceptInput("SetEnableCollisions", null, null, "true");
+        // Decorations are visual-only: players must be able to walk through every model.
+        entity.AcceptInput("DisableCollision");
+        entity.AcceptInput("SetEnableCollisions", null, null, "false");
         entity.Teleport(position, rotation, null);
         _decorations.Add(new DecorationInstance
         {
