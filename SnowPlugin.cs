@@ -26,7 +26,6 @@ public sealed class SnowPlugin : BasePlugin
     private readonly Dictionary<int, float> _menuLastInput = new();
     private readonly Dictionary<int, float> _savedPlayerSpeed = new();
     private readonly HashSet<int> _frozenPlayerSlots = new();
-    private const float DecorationPlayerPadding = 0f;
     private static readonly Dictionary<string, PlayerButtons> MenuButtons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["W"] = PlayerButtons.Forward, ["S"] = PlayerButtons.Back,
