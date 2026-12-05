@@ -312,7 +312,7 @@ public sealed class SnowPlugin : BasePlugin
     {
         public SnowConfig() { }
         public bool SnowEnabled { get; set; } = true;
-        public string SnowParticle { get; set; } = "particles/goldkingz/snowing/snowing.vpcf";
+        public string SnowParticle { get; set; } = "particles/reztop/snowing/snowing.vpcf";
         public float SnowHeight { get; set; } = 300f;
         public string TreeModel { get; set; } = "";
         public string GarlandModel { get; set; } = "";
