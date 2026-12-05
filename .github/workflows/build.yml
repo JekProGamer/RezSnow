@@ -1,0 +1,22 @@
+name: Build Snow
+
+on:
+  push:
+    branches:
+      - snow/christmas-only
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore Snow.csproj
+      - name: Build
+        run: dotnet build Snow.csproj --configuration Release --no-restore
