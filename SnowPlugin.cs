@@ -26,6 +26,9 @@ public sealed class SnowPlugin : BasePlugin
     private readonly Dictionary<int, float> _menuLastInput = new();
     private readonly Dictionary<int, float> _savedPlayerSpeed = new();
     private readonly HashSet<int> _frozenPlayerSlots = new();
+    private readonly Dictionary<int, Dictionary<int, DateTime>> _insideDecorationSince = new();
+    private const double DecorationEjectDelaySeconds = 8.0;
+    private const float DecorationPlayerPadding = 18f;
     private static readonly Dictionary<string, PlayerButtons> MenuButtons = new(StringComparer.OrdinalIgnoreCase)
     {
         ["W"] = PlayerButtons.Forward, ["S"] = PlayerButtons.Back,
@@ -44,6 +47,7 @@ public sealed class SnowPlugin : BasePlugin
         RegisterListener<Listeners.OnServerPrecacheResources>(OnServerPrecacheResources);
         RegisterListener<Listeners.OnMapStart>(OnMapStart);
         RegisterListener<Listeners.OnTick>(OnMenuTick);
+        RegisterListener<Listeners.CheckTransmit>(OnCheckTransmit);
         RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
         RegisterEventHandler<EventRoundStart>(OnRoundStart);
         RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
@@ -68,6 +72,7 @@ public sealed class SnowPlugin : BasePlugin
         RemoveListener<Listeners.OnServerPrecacheResources>(OnServerPrecacheResources);
         RemoveListener<Listeners.OnMapStart>(OnMapStart);
         RemoveListener<Listeners.OnTick>(OnMenuTick);
+        RemoveListener<Listeners.CheckTransmit>(OnCheckTransmit);
         RemoveListener<Listeners.OnMapEnd>(OnMapEnd);
         DeregisterEventHandler<EventRoundStart>(OnRoundStart);
         DeregisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
@@ -252,8 +257,183 @@ public sealed class SnowPlugin : BasePlugin
             SetMenuFrozen(ev.Userid, false);
             _savedPlayerSpeed.Remove(ev.Userid.Slot);
             _frozenPlayerSlots.Remove(ev.Userid.Slot);
+            _insideDecorationSince.Remove(ev.Userid.Slot);
         }
         return HookResult.Continue;
+    }
+
+    // Hide only the decorations that contain the current viewer. The entity remains
+    // transmitted normally to every other player.
+    private void OnCheckTransmit(CCheckTransmitInfoList infoList)
+    {
+        if (_decorations.Count == 0)
+            return;
+
+        foreach (var (info, viewer) in infoList)
+        {
+            if (viewer == null || !viewer.IsValid || !TryGetPawn(viewer, out var pawn))
+                continue;
+            if (pawn.LifeState != (byte)LifeState_t.LIFE_ALIVE)
+                continue;
+
+            var origin = pawn.AbsOrigin;
+            if (origin == null)
+                continue;
+
+            var playerCenter = new Vector(origin.X, origin.Y, origin.Z + 36f);
+            foreach (var decoration in _decorations)
+            {
+                if (decoration.Entity == null || !decoration.Entity.IsValid)
+                    continue;
+
+                if (IsInsideDecoration(playerCenter, decoration, 0f))
+                    info.TransmitEntities.Remove(decoration.Entity);
+            }
+        }
+    }
+
+    // Track continuous time inside each decoration. Leaving it resets that decoration's timer.
+    private void UpdateDecorationOccupancy(CCSPlayerController player)
+    {
+        if (_decorations.Count == 0 || !TryGetPawn(player, out var pawn) ||
+            pawn.LifeState != (byte)LifeState_t.LIFE_ALIVE)
+        {
+            _insideDecorationSince.Remove(player.Slot);
+            return;
+        }
+
+        var origin = pawn.AbsOrigin;
+        if (origin == null)
+        {
+            _insideDecorationSince.Remove(player.Slot);
+            return;
+        }
+
+        var playerCenter = new Vector(origin.X, origin.Y, origin.Z + 36f);
+        if (!_insideDecorationSince.TryGetValue(player.Slot, out var timers))
+            _insideDecorationSince[player.Slot] = timers = new Dictionary<int, DateTime>();
+
+        var now = DateTime.UtcNow;
+        var currentlyInside = new HashSet<int>();
+
+        for (var i = 0; i < _decorations.Count; i++)
+        {
+            var decoration = _decorations[i];
+            if (decoration.Entity == null || !decoration.Entity.IsValid ||
+                !IsInsideDecoration(playerCenter, decoration, DecorationPlayerPadding))
+                continue;
+
+            currentlyInside.Add(i);
+            if (!timers.TryGetValue(i, out var enteredAt))
+            {
+                timers[i] = now;
+                continue;
+            }
+
+            if ((now - enteredAt).TotalSeconds >= DecorationEjectDelaySeconds)
+            {
+                EjectPlayerFromDecoration(player, pawn, decoration, i);
+                _insideDecorationSince.Remove(player.Slot);
+                return;
+            }
+        }
+
+        foreach (var index in timers.Keys.Where(index => !currentlyInside.Contains(index)).ToArray())
+            timers.Remove(index);
+
+        if (timers.Count == 0)
+            _insideDecorationSince.Remove(player.Slot);
+    }
+
+    private bool IsInsideDecoration(Vector point, DecorationInstance decoration, float padding)
+    {
+        if (!TryGetDecorationBounds(decoration, out var minX, out var minY, out var minZ,
+            out var maxX, out var maxY, out var maxZ))
+            return false;
+
+        return point.X >= minX - padding && point.X <= maxX + padding &&
+               point.Y >= minY - padding && point.Y <= maxY + padding &&
+               point.Z >= minZ - padding && point.Z <= maxZ + padding;
+    }
+
+    // Convert the model's local collision box into a world-space, yaw-rotated AABB.
+    private static bool TryGetDecorationBounds(DecorationInstance decoration,
+        out float minX, out float minY, out float minZ,
+        out float maxX, out float maxY, out float maxZ)
+    {
+        minX = minY = minZ = maxX = maxY = maxZ = 0f;
+        var entity = decoration.Entity;
+        if (entity == null || !entity.IsValid || entity.Collision == null)
+            return false;
+
+        var localMins = entity.Collision.Mins;
+        var localMaxs = entity.Collision.Maxs;
+        var radians = decoration.Yaw * MathF.PI / 180f;
+        var cos = MathF.Cos(radians);
+        var sin = MathF.Sin(radians);
+        var first = true;
+
+        foreach (var x in new[] { localMins.X, localMaxs.X })
+        foreach (var y in new[] { localMins.Y, localMaxs.Y })
+        {
+            var worldX = decoration.X + x * cos - y * sin;
+            var worldY = decoration.Y + x * sin + y * cos;
+            if (first)
+            {
+                minX = maxX = worldX;
+                minY = maxY = worldY;
+                first = false;
+            }
+            else
+            {
+                minX = MathF.Min(minX, worldX);
+                maxX = MathF.Max(maxX, worldX);
+                minY = MathF.Min(minY, worldY);
+                maxY = MathF.Max(maxY, worldY);
+            }
+        }
+
+        minZ = decoration.Z + localMins.Z;
+        maxZ = decoration.Z + localMaxs.Z;
+        return maxX > minX && maxY > minY && maxZ > minZ;
+    }
+
+    private void EjectPlayerFromDecoration(CCSPlayerController player, CCSPlayerPawn pawn,
+        DecorationInstance decoration, int decorationIndex)
+    {
+        if (!TryGetDecorationBounds(decoration, out var minX, out var minY, out _,
+            out var maxX, out var maxY, out _))
+            return;
+
+        var origin = pawn.AbsOrigin;
+        if (origin == null)
+            return;
+
+        const float clearance = 36f;
+        var candidates = new[]
+        {
+            new Vector(minX - clearance, origin.Y, origin.Z),
+            new Vector(maxX + clearance, origin.Y, origin.Z),
+            new Vector(origin.X, minY - clearance, origin.Z),
+            new Vector(origin.X, maxY + clearance, origin.Z)
+        };
+
+        var target = candidates
+            .Where(candidate => !_decorations.Where((_, index) => index != decorationIndex)
+                .Any(other => IsInsideDecoration(
+                    new Vector(candidate.X, candidate.Y, candidate.Z + 36f), other, 8f)))
+            .OrderBy(candidate =>
+                MathF.Pow(candidate.X - origin.X, 2) + MathF.Pow(candidate.Y - origin.Y, 2))
+            .FirstOrDefault();
+
+        if (target == null)
+            target = candidates.OrderBy(candidate =>
+                MathF.Pow(candidate.X - origin.X, 2) + MathF.Pow(candidate.Y - origin.Y, 2)).First();
+
+        pawn.Teleport(target, null, new Vector(0f, 0f, 0f));
+        player.PrintToChat("[Snow] Вы были перемещены из новогодней декорации.");
+        Logger.LogInformation("Ejected player {PlayerName} from Snow decoration #{DecorationIndex} after {Seconds} seconds.",
+            player.PlayerName, decorationIndex + 1, DecorationEjectDelaySeconds);
     }
 
     private void ApplySnow(CCSPlayerController player)
@@ -486,6 +666,8 @@ public sealed class SnowPlugin : BasePlugin
         foreach (var player in Utilities.GetPlayers())
         {
             if (player == null || !player.IsValid) continue;
+
+            UpdateDecorationOccupancy(player);
 
             if (_frozenPlayerSlots.Contains(player.Slot) &&
                 player.PlayerPawn?.Value != null &&
@@ -798,6 +980,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private void RemoveAllDecorations()
     {
+        _insideDecorationSince.Clear();
         foreach (var item in _decorations)
             if (item.Entity != null && item.Entity.IsValid)
                 item.Entity.Remove();
