@@ -13,7 +13,7 @@ namespace Snow;
 public sealed class SnowPlugin : BasePlugin
 {
     public override string ModuleName => "Snow";
-    public override string ModuleVersion => "2.0.0";
+    public override string ModuleVersion => "2.1.0";
     public override string ModuleAuthor => "RezTop";
     public override string ModuleDescription => "Christmas decorations and snowfall for CS2";
 
@@ -78,6 +78,7 @@ public sealed class SnowPlugin : BasePlugin
         AddResourceIfSet(manifest, _config.TreeModel);
         AddResourceIfSet(manifest, _config.GarlandModel);
         AddResourceIfSet(manifest, _config.GiftModel);
+        AddResourceIfSet(manifest, _config.SnowmanModel);
     }
 
     private static void AddResourceIfSet(ResourceManifest manifest, string path)
@@ -173,7 +174,7 @@ public sealed class SnowPlugin : BasePlugin
         _playerSnow.Clear();
     }
 
-    [ConsoleCommand("css_snow_add", "Place a Christmas tree, garland or gift in front of you.")]
+    [ConsoleCommand("css_snow_add", "Place a Christmas tree, garland, gift or snowman in front of you.")]
     [RequiresPermissions("@css/root")]
     [CommandHelper(whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
     public void AddDecoration(CCSPlayerController? player, CommandInfo command)
@@ -187,12 +188,13 @@ public sealed class SnowPlugin : BasePlugin
             "tree" => _config.TreeModel,
             "garland" => _config.GarlandModel,
             "gift" => _config.GiftModel,
+            "snowman" => _config.SnowmanModel,
             _ => string.Empty
         };
 
         if (string.IsNullOrWhiteSpace(model))
         {
-            player.PrintToChat("[Snow] Укажи tree, garland или gift и проверь путь модели в config.json.");
+            player.PrintToChat("[Snow] Укажи tree, garland, gift или snowman и проверь путь модели в config.json.");
             return;
         }
 
@@ -241,12 +243,19 @@ public sealed class SnowPlugin : BasePlugin
     {
         if (string.IsNullOrWhiteSpace(model))
             return false;
+
         var entity = Utilities.CreateEntityByName<CDynamicProp>("prop_dynamic");
         if (entity == null)
             return false;
+
         entity.SetModel(model);
         entity.DispatchSpawn();
+
+        // prop_dynamic exposes EnableCollision; the model must contain a compiled collision hull.
+        entity.AcceptInput("EnableCollision");
+        entity.AcceptInput("SetEnableCollisions", null, null, "true");
         entity.Teleport(position, rotation, null);
+
         _decorations.Add(new DecorationInstance
         {
             Kind = kind, Model = model,
@@ -317,6 +326,7 @@ public sealed class SnowPlugin : BasePlugin
         public string TreeModel { get; set; } = "";
         public string GarlandModel { get; set; } = "";
         public string GiftModel { get; set; } = "";
+        public string SnowmanModel { get; set; } = "";
     }
 
     private class DecorationData
