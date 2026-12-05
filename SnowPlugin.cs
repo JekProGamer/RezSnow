@@ -337,6 +337,7 @@ public sealed class SnowPlugin : BasePlugin
             return;
         }
         var index = _decorations.Count - 1;
+        SaveMapDecorations();
         _selectedBySlot[player.Slot] = index;
         player.PrintToChat("[Snow] Объект создан перед тобой. Настрой его положение и нажми «Сохранить».");
         OpenTransformMenu(player);
@@ -588,6 +589,7 @@ public sealed class SnowPlugin : BasePlugin
         item.X += dx; item.Y += dy; item.Z += dz;
         item.Pitch += dp; item.Yaw += dyaw; item.Roll += dr;
         ApplyTransform(item);
+        SaveMapDecorations();
         RenderCurrent(player);
     }
 
@@ -602,6 +604,7 @@ public sealed class SnowPlugin : BasePlugin
             case "Z": item.Roll += delta; break;
         }
         ApplyTransform(item);
+        SaveMapDecorations();
         RenderCurrent(player);
     }
 
