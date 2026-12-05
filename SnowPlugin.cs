@@ -13,7 +13,7 @@ namespace Snow;
 public sealed class SnowPlugin : BasePlugin
 {
     public override string ModuleName => "Snow";
-    public override string ModuleVersion => "2.1.0";
+    public override string ModuleVersion => "2.1.1";
     public override string ModuleAuthor => "RezTop";
     public override string ModuleDescription => "Christmas decorations and snowfall for CS2";
 
@@ -140,6 +140,10 @@ public sealed class SnowPlugin : BasePlugin
         if (pawn == null || !pawn.IsValid)
             return;
 
+        var origin = pawn.AbsOrigin;
+        if (origin == null)
+            return;
+
         var particle = Utilities.CreateEntityByName<CParticleSystem>("info_particle_system");
         if (particle == null)
             return;
@@ -148,7 +152,6 @@ public sealed class SnowPlugin : BasePlugin
         particle.EffectName = _config.SnowParticle;
         particle.DispatchSpawn();
 
-        var origin = pawn.AbsOrigin;
         var angles = pawn.EyeAngles;
         var position = new Vector(origin.X, origin.Y, origin.Z + _config.SnowHeight);
         particle.Teleport(position, angles);
@@ -205,11 +208,15 @@ public sealed class SnowPlugin : BasePlugin
         if (pawn == null || !pawn.IsValid)
             return;
 
+        var pawnOrigin = pawn.AbsOrigin;
+        if (pawnOrigin == null)
+            return;
+
         var yaw = pawn.EyeAngles.Y * Math.PI / 180.0;
         var position = new Vector(
-            pawn.AbsOrigin.X + (float)Math.Cos(yaw) * 100f,
-            pawn.AbsOrigin.Y + (float)Math.Sin(yaw) * 100f,
-            pawn.AbsOrigin.Z
+            pawnOrigin.X + (float)Math.Cos(yaw) * 100f,
+            pawnOrigin.Y + (float)Math.Sin(yaw) * 100f,
+            pawnOrigin.Z
         );
         var rotation = new QAngle(0f, pawn.EyeAngles.Y, 0f);
 
@@ -250,8 +257,6 @@ public sealed class SnowPlugin : BasePlugin
 
         entity.SetModel(model);
         entity.DispatchSpawn();
-
-        // prop_dynamic exposes EnableCollision; the model must contain a compiled collision hull.
         entity.AcceptInput("EnableCollision");
         entity.AcceptInput("SetEnableCollisions", null, null, "true");
         entity.Teleport(position, rotation, null);
