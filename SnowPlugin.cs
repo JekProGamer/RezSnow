@@ -29,6 +29,7 @@ public sealed class SnowPlugin : BasePlugin
         RegisterListener<Listeners.OnMapStart>(OnMapStart);
         RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
         RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
+        RegisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
         RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
         RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
         if (hotReload)
@@ -43,6 +44,7 @@ public sealed class SnowPlugin : BasePlugin
         RemoveListener<Listeners.OnMapStart>(OnMapStart);
         RemoveListener<Listeners.OnMapEnd>(OnMapEnd);
         DeregisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
+        DeregisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
         DeregisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
         DeregisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
     }
@@ -89,6 +91,14 @@ public sealed class SnowPlugin : BasePlugin
     {
         RemoveAllSnow();
         RemoveAllDecorations();
+    }
+
+    private HookResult OnPlayerConnectFull(EventPlayerConnectFull ev, GameEventInfo info)
+    {
+        var player = ev.Userid;
+        if (player != null && player.IsValid(true))
+            Server.NextFrame(() => ApplySnow(player));
+        return HookResult.Continue;
     }
 
     private HookResult OnPlayerSpawn(EventPlayerSpawn ev, GameEventInfo info)
@@ -299,6 +309,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private sealed class SnowConfig
     {
+        public SnowConfig() { }
         public bool SnowEnabled { get; set; } = true;
         public string SnowParticle { get; set; } = "particles/goldkingz/snowing/snowing.vpcf";
         public float SnowHeight { get; set; } = 300f;
@@ -309,6 +320,7 @@ public sealed class SnowPlugin : BasePlugin
 
     private class DecorationData
     {
+        public DecorationData() { }
         public string Kind { get; set; } = "";
         public string Model { get; set; } = "";
         public float X { get; set; }
