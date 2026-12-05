@@ -561,7 +561,8 @@ public sealed class SnowPlugin : BasePlugin
 
     private SnowMenu CreateMenu(string title) => new(title);
 
-    private void OpenMenu(CCSPlayerController player, SnowMenu menu, bool pushHistory = true)    {
+    private void OpenMenu(CCSPlayerController player, SnowMenu menu, bool pushHistory = true)
+    {
         if (!player.IsValid) return;
         if (!_menuStates.TryGetValue(player.Slot, out var state))
             _menuStates[player.Slot] = state = new SnowMenuState();
@@ -810,7 +811,8 @@ public sealed class SnowPlugin : BasePlugin
         state.SelectedIndex = (state.SelectedIndex + direction + state.ActiveMenu.Options.Count) % state.ActiveMenu.Options.Count;
     }
 
-    private void GoBack(CCSPlayerController player)    {
+    private void GoBack(CCSPlayerController player)
+    {
         if (!_menuStates.TryGetValue(player.Slot, out var state)) return;
         if (state.History.Count == 0)
         {
@@ -1059,7 +1061,8 @@ public sealed class SnowPlugin : BasePlugin
         public string Title { get; }
         public List<SnowMenuOption> Options { get; } = new();
         public SnowMenu(string title) => Title = title;
-        public SnowMenu Add(string text, Action<CCSPlayerController> action) { Options.Add(new SnowMenuOption(text, action)); return this; }    }
+        public SnowMenu Add(string text, Action<CCSPlayerController> action) { Options.Add(new SnowMenuOption(text, action)); return this; }
+    }
     private sealed record SnowMenuOption(string Text, Action<CCSPlayerController> Action);
     private sealed class SnowMenuState
     {
