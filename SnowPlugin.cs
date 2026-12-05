@@ -323,7 +323,11 @@ public sealed class SnowPlugin : BasePlugin
         if (rotateStep <= 0) rotateStep = 15f;
 
         var menu = _menus.CreateMenu($"{GetKindName(item.Kind)} #{index + 1}");
-        menu.Add($"Перемещение X: {item.X:0.0}", (p, _) => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
+        menu.Add($"Позиция X:{item.X:0.0} Y:{item.Y:0.0} Z:{item.Z:0.0}", (p, _) =>
+        {
+            p.PrintToChat($"[Snow] X={item.X:0.0} Y={item.Y:0.0} Z={item.Z:0.0} | Pitch={item.Pitch:0} Yaw={item.Yaw:0} Roll={item.Roll:0}");
+            OpenTransformMenu(p);
+        });
         menu.Add("X −", (p, _) => ChangeTransform(p, -moveStep, 0, 0, 0, 0, 0));
         menu.Add("X +", (p, _) => ChangeTransform(p, moveStep, 0, 0, 0, 0, 0));
         menu.Add("Y −", (p, _) => ChangeTransform(p, 0, -moveStep, 0, 0, 0, 0));
