@@ -45,6 +45,7 @@ public sealed class SnowPlugin : BasePlugin
         RegisterListener<Listeners.OnMapStart>(OnMapStart);
         RegisterListener<Listeners.OnTick>(OnMenuTick);
         RegisterListener<Listeners.OnMapEnd>(OnMapEnd);
+        RegisterEventHandler<EventRoundStart>(OnRoundStart);
         RegisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
         RegisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
         RegisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
@@ -68,6 +69,7 @@ public sealed class SnowPlugin : BasePlugin
         RemoveListener<Listeners.OnMapStart>(OnMapStart);
         RemoveListener<Listeners.OnTick>(OnMenuTick);
         RemoveListener<Listeners.OnMapEnd>(OnMapEnd);
+        DeregisterEventHandler<EventRoundStart>(OnRoundStart);
         DeregisterEventHandler<EventPlayerSpawn>(OnPlayerSpawn);
         DeregisterEventHandler<EventPlayerConnectFull>(OnPlayerConnectFull);
         DeregisterEventHandler<EventPlayerDeath>(OnPlayerDeath);
@@ -188,6 +190,29 @@ public sealed class SnowPlugin : BasePlugin
         RemoveAllDecorations();
         _selectedBySlot.Clear();
         _menuStates.Clear();
+    }
+
+    private HookResult OnRoundStart(EventRoundStart ev, GameEventInfo info)
+    {
+        var mapName = Server.MapName;
+        Logger.LogInformation("Round started on {MapName}; scheduling Snow decoration check in 2 seconds.", mapName);
+        AddTimer(2.0f, () =>
+        {
+            if (!string.Equals(Server.MapName, mapName, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            // Keep existing entities when they survived the round transition.
+            // If the game removed any of them (or the list is empty), rebuild from this map's JSON.
+            if (_decorations.Count > 0 && _decorations.All(x => x.Entity != null && x.Entity.IsValid))
+            {
+                Logger.LogInformation("Snow decorations are still valid after round start; no restore needed.");
+                return;
+            }
+
+            Logger.LogInformation("Restoring Snow decorations 2 seconds after round start on {MapName}.", mapName);
+            LoadMapDecorations(mapName);
+        });
+        return HookResult.Continue;
     }
 
     private HookResult OnPlayerConnectFull(EventPlayerConnectFull ev, GameEventInfo info)
