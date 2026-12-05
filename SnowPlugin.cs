@@ -113,13 +113,42 @@ public sealed class SnowPlugin : BasePlugin
         AddResourceIfSet(manifest, _config.SnowmanModel);
     }
 
-    private static void AddResourceIfSet(ResourceManifest manifest, string path)
+    private void AddResourceIfSet(ResourceManifest manifest, string path)
     {
-        if (!string.IsNullOrWhiteSpace(path))
-            manifest.AddResource(path);
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        manifest.AddResource(path);
+        Logger.LogInformation("Added Snow resource to map manifest: {ResourcePath}", path);
     }
 
-    private void OnMapStart(string mapName) => Server.NextFrame(LoadMapDecorations);
+    private void OnMapStart(string mapName)
+    {
+        // Registering resources in the manifest is required for clients; explicitly
+        // precache models on the server as well before any prop_dynamic is spawned.
+        PrecacheModelIfSet("tree", _config.TreeModel);
+        PrecacheModelIfSet("garland", _config.GarlandModel);
+        PrecacheModelIfSet("gift", _config.GiftModel);
+        PrecacheModelIfSet("snowman", _config.SnowmanModel);
+
+        Server.NextFrame(LoadMapDecorations);
+    }
+
+    private void PrecacheModelIfSet(string kind, string modelPath)
+    {
+        if (string.IsNullOrWhiteSpace(modelPath))
+            return;
+
+        try
+        {
+            Server.PrecacheModel(modelPath);
+            Logger.LogInformation("Precached Snow {Kind} model: {ModelPath}", kind, modelPath);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to precache Snow {Kind} model: {ModelPath}", kind, modelPath);
+        }
+    }
 
     private void OnMapEnd()
     {
